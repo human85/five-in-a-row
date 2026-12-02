@@ -18,6 +18,7 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
   const [inviteUrl, setInviteUrl] = useState('')
   const [copyStatus, setCopyStatus] = useState<{ item: 'link' | 'code'; copied: boolean } | null>(null)
   const [pointing, setPointing] = useState(false)
+  const [sentPoint, setSentPoint] = useState<{ cell: Cell; roomId: string; round: number } | null>(null)
   const leaveDialog = useRef<HTMLDialogElement>(null)
   const navigate = useNavigate()
   const preferences = useGamePreferences()
@@ -42,6 +43,7 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
   const hintLimit = rule?.hintLimit ?? 0
   const hintsLeft = side ? hintLimit - (match.hintsUsed?.[side] ?? 0) : 0
   const hint = snapshot?.hint
+  const localPoint = canPoint && sentPoint?.roomId === roomId && sentPoint.round === match.round ? sentPoint.cell : undefined
   const remotePoint = room.point?.round === match.round ? room.point.cell : undefined
   const undoLeft = side && rule && rule.undoLimit >= 0 ? rule.undoLimit - match.undoUsed[side] : null
   const canUndo = side && undoFrom(match, side) >= 0 && (undoLeft === null || undoLeft > 0)
@@ -65,6 +67,12 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
     setInviteUrl(new URL(`/online/${roomId}`, window.location.origin).href)
   }, [roomId])
 
+  useEffect(() => {
+    if (!sentPoint) return
+    const timer = window.setTimeout(() => setSentPoint(null), 2400)
+    return () => window.clearTimeout(timer)
+  }, [sentPoint])
+
   async function copyInvite(item: 'link' | 'code', value: string) {
     try {
       await navigator.clipboard.writeText(value)
@@ -81,7 +89,7 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
   }
 
   function sendPoint(cell: Cell) {
-    room.sendPoint(cell, match.round)
+    if (room.sendPoint(cell, match.round)) setSentPoint({ cell, roomId, round: match.round })
     setPointing(false)
   }
 
@@ -115,16 +123,21 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
                   <button className="outline" type="button" disabled={!canPlay || hintsLeft <= 0 || !!hint}
                     onClick={() => room.send({ type: 'hint', ...revision })}>电脑提示 · 剩 {hintsLeft} 次</button>
                 ) : null}
-                <button className="outline" type="button" disabled={!canPoint} aria-pressed={pointing && canPoint}
-                  onClick={() => setPointing(!pointing)}>{pointing && canPoint ? '取消指点' : '指给好友看'}</button>
+                <button className="outline point-toggle" type="button" disabled={!canPoint} data-pointing={pointing && canPoint}
+                  onClick={() => setPointing(!pointing)}>
+                  <span>指给好友看</span>
+                  <span>选点 · 取消</span>
+                </button>
               </div>
             ) : null}
-            {pointing && canPoint ? <p className="board-action-note" role="status">选一格给好友看</p> : null}
             <Board board={board} lastMove={moves.at(-1)} winningLine={line} locked={!canPlay}
               turn={turn} theme={preferences.value.board} optimistic={room.optimistic} victory={victory}
-              hint={hint?.cell} remotePoint={remotePoint} onPoint={pointing && canPoint ? sendPoint : undefined}
+              hint={hint?.cell} localPoint={localPoint} remotePoint={remotePoint} onPoint={pointing && canPoint ? sendPoint : undefined}
               onCancelPoint={pointing ? () => setPointing(false) : undefined} onPlace={place} />
             {hint ? <p className="quiet-note" role="status">建议落在 {hint.label}。{hint.reason}</p> : null}
+            <span className="visually-hidden" aria-live="polite">
+              {pointing && canPoint ? '选择一个交叉点给好友看' : localPoint ? `你指向 ${coordinate(localPoint)}` : ''}
+            </span>
             <span className="visually-hidden" aria-live="polite">{remotePoint ? `好友指向 ${coordinate(remotePoint)}` : ''}</span>
           </div>
           <aside className="sidebar" aria-label="房间与棋谱">

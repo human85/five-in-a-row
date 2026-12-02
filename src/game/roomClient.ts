@@ -152,7 +152,9 @@ export function useRoomSocket(roomId: string, seat: Seat | null) {
 
   function sendPoint(cell: Cell, round: number) {
     const current = socket.current
-    if (current?.readyState === WebSocket.OPEN) current.send(JSON.stringify({ type: 'point', cell, round }))
+    if (current?.readyState !== WebSocket.OPEN) return false
+    current.send(JSON.stringify({ type: 'point', cell, round }))
+    return true
   }
 
   const optimistic = pending?.type === 'move' && pending.round === snapshot?.match.round &&

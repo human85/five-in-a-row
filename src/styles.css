@@ -477,8 +477,11 @@ dialog li + li { margin-top: 7px; }
 .board-clock .turn-clock { color: var(--ink); font-size: clamp(1.5rem, 3.3vw, 2rem); }
 .board-clock .turn-clock[data-urgent='true'] { color: #aa281e; }
 .board-tools { display: flex; flex-wrap: wrap; gap: 8px; }
-.board-tools .outline[aria-pressed='true'] { border-color: var(--accent); background: #f0e2d4; }
-.board-action-note { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.point-toggle { display: inline-grid; white-space: nowrap; }
+.point-toggle > span { grid-area: 1 / 1; }
+.point-toggle[data-pointing='true'] { border-color: var(--accent); background: #f0e2d4; }
+.point-toggle[data-pointing='true'] > :first-child,
+.point-toggle[data-pointing='false'] > :last-child { visibility: hidden; }
 .board[data-pointing='true'] .intersection { cursor: crosshair; }
 .board-marker {
   grid-area: 1 / 1;
@@ -489,9 +492,13 @@ dialog li + li { margin-top: 7px; }
   z-index: 1;
 }
 .hint-marker { border: 2px solid #5d7947; box-shadow: 0 0 0 1px #fff6dfd9; }
-.remote-marker {
-  border: 2px dashed #528093;
+.local-marker, .remote-marker {
+  border: 2px solid #326b80;
   box-shadow: 0 0 0 1px #eefaffb3;
+}
+.remote-marker {
+  border-style: dashed;
+  border-color: #528093;
   animation: remote-marker 2.4s ease-out both;
 }
 @keyframes remote-marker {

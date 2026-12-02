@@ -23,6 +23,7 @@ type Props = {
   optimistic?: Cell | null
   victory: boolean
   hint?: Cell
+  localPoint?: Cell
   remotePoint?: Cell
   onPoint?: (cell: Cell) => void
   onCancelPoint?: () => void
@@ -30,7 +31,7 @@ type Props = {
 }
 
 export function Board({
-  board, lastMove, winningLine, locked, turn, theme, optimistic, victory, hint, remotePoint, onPoint, onCancelPoint, onPlace,
+  board, lastMove, winningLine, locked, turn, theme, optimistic, victory, hint, localPoint, remotePoint, onPoint, onCancelPoint, onPlace,
 }: Props) {
   const [focus, setFocus] = useState({ row: CENTER, col: CENTER })
   const [marked, setMarked] = useState<{ cell: Cell; board: BoardState } | null>(null)
@@ -71,7 +72,8 @@ export function Board({
             const syncing = optimistic?.row === rowIndex && optimistic.col === colIndex
             const blocked = !onPoint && (locked || stone !== null)
             const suggested = hint?.row === rowIndex && hint.col === colIndex
-            const pointed = remotePoint?.row === rowIndex && remotePoint.col === colIndex
+            const pointedLocally = localPoint?.row === rowIndex && localPoint.col === colIndex
+            const pointedRemotely = remotePoint?.row === rowIndex && remotePoint.col === colIndex
             const star = starAxes.includes(rowIndex) && starAxes.includes(colIndex)
             const title = stone === 'black' ? '黑子' : stone === 'white' ? '白子' : '空位'
             return (
@@ -110,7 +112,8 @@ export function Board({
                   <span className={`stone ${stone}${winners.has(label) ? ' winning' : ''}${last ? ' last' : ''}${syncing ? ' syncing' : ''}`} />
                 ) : ghost ? <span className={`stone ${turn} stone-preview`} aria-hidden="true" /> : null}
                 {suggested ? <span className="board-marker hint-marker" aria-hidden="true" /> : null}
-                {pointed ? <span className="board-marker remote-marker" aria-hidden="true" /> : null}
+                {pointedRemotely ? <span className="board-marker remote-marker" aria-hidden="true" /> : null}
+                {pointedLocally ? <span className="board-marker local-marker" aria-hidden="true" /> : null}
               </button>
             )
           }))}
