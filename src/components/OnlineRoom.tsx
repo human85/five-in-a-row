@@ -5,29 +5,34 @@ import { Board } from './Board'
 import { GamePreferences } from './GamePreferences'
 import { Masthead } from './Masthead'
 import { MoveHistory, sides } from './MoveHistory'
+import { RoomAvatar, RoomRoster } from './RoomRoster'
 import { TurnTimer } from './TurnTimer'
 import { formatInviteCode, initialMatch, otherSide, undoFrom } from '../game/online'
+import type { LobbyCommand, RoomMember } from '../game/online'
 import { coordinate, position } from '../game/position'
 import type { Cell } from '../game/position'
 import { enableSound } from '../game/moveSound'
 import { useGameFeedback, useGamePreferences } from '../game/presentation'
-import { claimRoomSeat, clearRoomToken, requestRoom, savedRoomToken, useRoomSocket } from '../game/roomClient'
+import { clearRoomToken, joinRoom, requestRoom, savedRoomToken, useRoomSocket } from '../game/roomClient'
+
+type Confirmation = { type: 'leave' | 'release'; round: number } | { type: 'kick'; member: RoomMember; round: number }
 
 export function OnlineRoom({ roomId }: { roomId: string }) {
-  const [seat, setSeat] = useState<{ token: string } | null>(null)
+  const [membership, setMembership] = useState<{ token: string } | null>(null)
   const [inviteUrl, setInviteUrl] = useState('')
   const [copyStatus, setCopyStatus] = useState<{ item: 'link' | 'code'; copied: boolean } | null>(null)
   const [pointing, setPointing] = useState(false)
   const [sentPoint, setSentPoint] = useState<{ cell: Cell; roomId: string; round: number } | null>(null)
-  const leaveDialog = useRef<HTMLDialogElement>(null)
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  const confirmDialog = useRef<HTMLDialogElement>(null)
   const navigate = useNavigate()
   const preferences = useGamePreferences()
-  const room = useRoomSocket(roomId, seat)
+  const room = useRoomSocket(roomId, membership)
   const { snapshot } = room
   const code = snapshot?.inviteCode ? formatInviteCode(snapshot.inviteCode) : null
   const match = snapshot?.match ?? initialMatch
   const side = snapshot?.side
-  const ready = snapshot?.ready
+  const ready = Boolean(snapshot?.table)
   const confirmed = useMemo(() => position(match.moves), [match.moves])
   const moves = useMemo(() => room.optimistic ? [...match.moves, room.optimistic] : match.moves, [match.moves, room.optimistic])
   const board = useMemo(() => moves === match.moves ? confirmed.board : position(moves).board, [moves, match.moves, confirmed])
@@ -36,22 +41,30 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
   const over = winner !== null || draw
   const victory = useGameFeedback(moves, winner, room.connection === 'ready', preferences.value.sound, winner === side)
   const connected = room.connection === 'ready'
-  const canPlay = connected && ready && !over && turn === side && !room.pending
-  const canPoint = connected && ready
+  const available = connected && !room.pending
+  const canPlay = available && ready && !over && turn === side
+  const canPoint = connected && ready && Boolean(side)
   const voted = side ? match.rematch.includes(side) : false
   const rule = snapshot?.settings
   const hintLimit = rule?.hintLimit ?? 0
   const hintsLeft = side ? hintLimit - (match.hintsUsed?.[side] ?? 0) : 0
   const hint = snapshot?.hint
   const localPoint = canPoint && sentPoint?.roomId === roomId && sentPoint.round === match.round ? sentPoint.cell : undefined
-  const remotePoint = room.point?.round === match.round ? room.point.cell : undefined
+  const remotePoint = canPoint && room.point?.round === match.round ? room.point.cell : undefined
   const undoLeft = side && rule && rule.undoLimit >= 0 ? rule.undoLimit - match.undoUsed[side] : null
   const canUndo = side && undoFrom(match, side) >= 0 && (undoLeft === null || undoLeft > 0)
   const outgoingUndo = match.undo?.side === side
   const revision = { round: match.round, revision: match.revision }
+  const challenge = snapshot?.challenge
+  const incoming = challenge?.to === snapshot?.memberId
+  const challenger = snapshot?.members.find((member) => member.id === (incoming ? challenge?.from : challenge?.to))
+  const onlineCount = snapshot?.members.filter((member) => member.online).length
+  const tablePlayers = (['black', 'white'] as const).map((color) => ({
+    color, member: snapshot?.members.find((member) => member.id === snapshot.table?.[color]),
+  }))
   const join = useMutation({
-    mutationFn: () => claimRoomSeat(roomId),
-    onSuccess: (token) => setSeat({ token }),
+    mutationFn: () => joinRoom(roomId),
+    onSuccess: (token) => setMembership({ token }),
   })
   const leave = useMutation({
     mutationFn: (token: string) => requestRoom(`/api/rooms/${roomId}/leave`, { token }),
@@ -63,7 +76,7 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
 
   useEffect(() => {
     const token = savedRoomToken(roomId)
-    if (token) setSeat({ token })
+    if (token) setMembership({ token })
     setInviteUrl(new URL(`/online/${roomId}`, window.location.origin).href)
   }, [roomId])
 
@@ -93,16 +106,41 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
     setPointing(false)
   }
 
-  const heading = !seat ? '加入房间'
-    : room.connection === 'closed' ? '连接已关闭'
+  function sendLobby(command: LobbyCommand) {
+    room.send({ ...command, ...revision })
+  }
+
+  function confirm(action: Confirmation) {
+    setConfirmation(action)
+    confirmDialog.current?.showModal()
+  }
+
+  function kick(member: RoomMember) {
+    if (member.id === snapshot?.table?.black || member.id === snapshot?.table?.white) {
+      confirm({ type: 'kick', member, round: match.round })
+    } else sendLobby({ type: 'kick', target: member.id })
+  }
+
+  function applyConfirmation() {
+    if (confirmation?.type === 'kick') sendLobby({ type: 'kick', target: confirmation.member.id, abortRound: confirmation.round })
+    if (confirmation?.type === 'release') room.send({ type: 'leave-table', round: confirmation.round })
+    if (confirmation?.type === 'leave' && membership) leave.mutate(membership.token)
+  }
+
+  const canJoin = !membership || room.connection === 'closed'
+  const heading = canJoin ? '加入房间'
+    : room.connection === 'removed' ? '已退出房间'
+    : room.connection === 'expired' ? '房间已失效'
     : room.connection === 'retrying' ? '正在重新连接'
     : room.connection === 'connecting' ? '正在连接房间'
+    : snapshot?.aborted ? '本局已中止'
     : winner ? `${sides[winner]}获胜`
     : draw ? '平局'
-    : !ready ? '等待好友加入'
+    : !ready ? '等待两位玩家开始'
+    : !side ? `观战 · 轮到${sides[turn]}`
     : turn === side ? '轮到你落子' : '等待对方落子'
   const indicator = winner ?? turn
-  const error = leave.error?.message || join.error?.message || room.error
+  const error = leave.error?.message || (join.error?.message ?? room.error)
 
   return (
     <>
@@ -111,13 +149,56 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
         <div className="introduction"><h1>好友联机</h1></div>
         <div className="game-layout" data-stones={preferences.value.stones}>
           <div className="room-board">
+            {canJoin && inviteUrl ? (
+              <div className="room-entry">
+                <p>加入后可以观战，也可以和房间成员约一局。</p>
+                <button className="solid" type="button" disabled={join.isPending} onClick={() => {
+                  if (preferences.value.sound !== 'off') enableSound()
+                  join.mutate()
+                }}>{join.isPending ? '正在加入…' : '加入房间'}</button>
+              </div>
+            ) : null}
+            {error ? <p className="online-error" role="alert">{error}</p> : null}
+            {snapshot ? (
+              <div className="room-overview">
+                {ready ? (
+                  <ul className="table-players" aria-label="本局玩家">
+                    {tablePlayers.map(({ color, member }) => member ? (
+                      <li key={color}>
+                        <RoomAvatar avatar={member.avatar} />
+                        <span><small>{sides[color]}</small> <strong>{member.name}</strong></span>
+                      </li>
+                    ) : null)}
+                  </ul>
+                ) : <span>棋桌空闲</span>}
+                <a href="#room-roster">房间成员 · {onlineCount} 在线</a>
+              </div>
+            ) : null}
             {match.deadline !== null && snapshot ? (
               <div className="board-clock">
-                <span>{turn === side ? '你的思考时间' : '对方思考时间'}</span>
+                <span>{!side ? `${sides[turn]}思考时间` : turn === side ? '你的思考时间' : '对方思考时间'}</span>
                 <TurnTimer deadline={match.deadline} serverTime={snapshot.serverTime} receivedAt={snapshot.receivedAt} />
               </div>
             ) : null}
-            {ready ? (
+            {challenge && challenger ? (
+              <div className="room-challenge">
+                <p role="status">{incoming ? `${challenger.name} 想和你对弈` : `等待 ${challenger.name} 接受挑战`}</p>
+                <div>
+                  {incoming ? (
+                    <>
+                      <button className="outline" type="button" disabled={!available}
+                        onClick={() => sendLobby({ type: 'challenge-reply', challengeId: challenge.id, accept: false })}>婉拒</button>
+                      <button className="solid" type="button" disabled={!available}
+                        onClick={() => sendLobby({ type: 'challenge-reply', challengeId: challenge.id, accept: true })}>接受挑战</button>
+                    </>
+                  ) : (
+                    <button className="outline" type="button" disabled={!available}
+                      onClick={() => sendLobby({ type: 'challenge-cancel', challengeId: challenge.id })}>取消挑战</button>
+                  )}
+                </div>
+              </div>
+            ) : null}
+            {side ? (
               <div className="board-tools">
                 {hintLimit ? (
                   <button className="outline" type="button" disabled={!canPlay || hintsLeft <= 0 || !!hint}
@@ -151,17 +232,13 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
               </div>
             </div>
 
-            {(!seat || room.connection === 'closed') && inviteUrl ? (
-              <button className="solid" type="button" disabled={join.isPending} onClick={() => {
-                if (preferences.value.sound !== 'off') enableSound()
-                join.mutate()
-              }}>
-                {join.isPending ? '正在加入…' : '加入房间'}
-              </button>
+            {snapshot ? (
+              <RoomRoster room={snapshot} available={available} kick={kick}
+                challenge={(target) => sendLobby({ type: 'challenge', target })}
+                toggleLock={() => sendLobby({ type: 'lock', locked: !snapshot.locked })} />
             ) : null}
-            {error ? <p className="online-error" role="alert">{error}</p> : null}
 
-            {ready && !match.timedOut && (rule?.undoLimit !== 0 || match.undo) ? (
+            {side && !match.timedOut && (rule?.undoLimit !== 0 || match.undo) ? (
               <section className="undo-panel" aria-label="悔棋">
                 {match.undo ? (
                   <>
@@ -191,7 +268,7 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
               </section>
             ) : null}
 
-            {side ? (
+            {snapshot ? (
               <section>
                 <h2 className="section-title">邀请好友</h2>
                 <div className="invite-row">
@@ -216,31 +293,43 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
               </section>
             ) : null}
 
-            {over && ready && !match.undo ? (
+            {side && over && !match.undo ? (
               <button className="solid" type="button" disabled={voted || !connected || !!room.pending}
                 onClick={() => room.send({ type: 'rematch', ...revision })}>
                 {voted ? '等待好友同意' : match.rematch.length ? '同意再来一局' : '再来一局'}
               </button>
             ) : null}
+            {side ? (
+              <button className="outline room-leave" type="button" disabled={!available} onClick={() => {
+                if (over) sendLobby({ type: 'leave-table' })
+                else confirm({ type: 'release', round: match.round })
+              }}>让出棋位</button>
+            ) : null}
             <GamePreferences preferences={preferences} />
             <MoveHistory moves={moves} />
-            {snapshot?.seat === 'guest' ? (
+            {snapshot ? (
               <button className="outline room-leave" type="button" disabled={leave.isPending}
-                onClick={() => leaveDialog.current?.showModal()}>
-                {leave.isPending ? '正在退出…' : '退出并释放座位'}
+                onClick={() => confirm({ type: 'leave', round: match.round })}>
+                {leave.isPending ? '正在退出…' : '退出房间'}
               </button>
             ) : null}
           </aside>
         </div>
       </main>
       <footer>自由五子棋 · 15 × 15</footer>
-      <dialog ref={leaveDialog} aria-labelledby="leave-title">
+      <dialog ref={confirmDialog} aria-labelledby="room-confirm-title">
         <form method="dialog">
-          <h2 id="leave-title">退出并释放座位？</h2>
-          <p>棋谱会保留，思考计时会暂停。可以用同一邀请链接重新加入。</p>
+          <h2 id="room-confirm-title">{confirmation?.type === 'kick' ? `移出 ${confirmation.member.name}？`
+            : confirmation?.type === 'release' ? '让出棋位？' : '退出房间？'}</h2>
+          <p>{confirmation?.type === 'kick' ? '如果本局仍在进行，移出后会中止本局并释放两个棋位。'
+            : confirmation?.type === 'release' ? '本局会中止。你会留在房间里继续观战。'
+              : [side && !over && '本局会中止并释放棋位。', snapshot?.ownerId === snapshot?.memberId &&
+                (snapshot?.members.length === 1 ? '房间会关闭。' : '房主权限会交给另一位成员。'),
+              snapshot && snapshot.members.length > 1 && '你可以通过原邀请重新加入。'].filter(Boolean).join(' ') || '你将离开这间房。'}</p>
           <div className="dialog-actions">
             <button type="submit" className="outline">取消</button>
-            <button type="submit" className="solid" onClick={() => { if (seat) leave.mutate(seat.token) }}>释放座位</button>
+            <button type="submit" className="solid" onClick={applyConfirmation}>{confirmation?.type === 'kick' ? '确认移出'
+              : confirmation?.type === 'release' ? '确认让位' : '确认退出'}</button>
           </div>
         </form>
       </dialog>

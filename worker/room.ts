@@ -1,30 +1,20 @@
 import { DurableObject } from 'cloudflare:workers'
 import { timingSafeEqual } from 'node:crypto'
-import {
-  checkRoomRevision, consumeHint, defaultRoomSettings, expireTurn, initialMatch, playOnline, roomLifetime, roomPointCapability, roomProtocol,
-  roomTokenPattern, seatSide, turnDeadline,
-} from '../src/game/online.ts'
-import type { Match, RoomCommand, RoomHint, RoomMessage, RoomSettings } from '../src/game/online.ts'
-import { position, readMoves } from '../src/game/position.ts'
+import { checkRoomRevision, consumeHint, initialMatch, playOnline, roomCapacity, roomProtocol, roomTokenPattern } from '../src/game/online.ts'
+import type { LobbyCommand, RoomCommand, RoomMessage, RoomSettings, RoomSnapshot } from '../src/game/online.ts'
+import { readMoves } from '../src/game/position.ts'
 import type { Cell, Stone } from '../src/game/position.ts'
 import { suggestMove } from '../src/game/strategy.ts'
+import { canChallenge, clearTable, createChallenge, isPlaying, makeSpace, newMember, nextRoomAlarm, removeMember, resolveChallenge, settleRoom, tableSides } from './groupRoom.ts'
+import type { Room } from './groupRoom.ts'
 
-type Seat = 'host' | 'guest'
-type Room = {
-  host: string; guest: string | null; match: Match; settings: RoomSettings; expiresAt: number
-  pausedRemaining?: number | null
-  inviteCode?: string
-  hint?: { seat: Seat; suggestion: RoomHint }
-}
 type Invite = { roomId: string; expiresAt: number }
-type LegacyRoom = { black: string; white: string | null; match: Pick<Match, 'moves' | 'round' | 'rematch'> }
+type RoomCloseCode = Extract<RoomMessage, { type: 'closed' }>['code']
 const tokenEncoder = new TextEncoder()
 
-function seatFor(room: Room, token: string): Seat | null {
-  const matches = (saved: string) =>
-    timingSafeEqual(tokenEncoder.encode(saved), tokenEncoder.encode(token))
-  if (matches(room.host)) return 'host'
-  return room.guest && matches(room.guest) ? 'guest' : null
+function memberFor(room: Room, token: string) {
+  const encoded = tokenEncoder.encode(token)
+  return room.members.find((member) => timingSafeEqual(tokenEncoder.encode(member.token), encoded))
 }
 
 function readCommand(message: string | ArrayBuffer): RoomCommand {
@@ -45,53 +35,53 @@ function readCommand(message: string | ArrayBuffer): RoomCommand {
   if (typeof data.type === 'string' && data.type.startsWith('undo-') && revision === undefined) {
     throw new Error('棋局已更新，请重试。')
   }
-  if (data.type === 'rematch' || data.type === 'undo-request' || data.type === 'undo-cancel' || data.type === 'hint') {
-    return { ...base, type: data.type }
+  if (data.type === 'rematch' || data.type === 'undo-request' || data.type === 'undo-cancel' ||
+      data.type === 'hint' || data.type === 'leave-table') return { ...base, type: data.type }
+  if ((data.type === 'undo-reply' || data.type === 'challenge-reply') && 'accept' in data && typeof data.accept === 'boolean') {
+    if (data.type === 'undo-reply') return { ...base, type: data.type, accept: data.accept }
+    if ('challengeId' in data && typeof data.challengeId === 'string' && roomTokenPattern.test(data.challengeId)) {
+      return { ...base, type: data.type, challengeId: data.challengeId, accept: data.accept }
+    }
   }
-  if (data.type === 'undo-reply' && 'accept' in data && typeof data.accept === 'boolean') {
-    return { ...base, type: data.type, accept: data.accept }
+  if (data.type === 'challenge-cancel' && 'challengeId' in data && typeof data.challengeId === 'string' &&
+      roomTokenPattern.test(data.challengeId)) return { ...base, type: data.type, challengeId: data.challengeId }
+  if ((data.type === 'challenge' || data.type === 'kick') && 'target' in data && typeof data.target === 'string' &&
+      roomTokenPattern.test(data.target)) {
+    if (data.type === 'challenge') return { ...base, type: data.type, target: data.target }
+    const abortRound = 'abortRound' in data ? data.abortRound : undefined
+    if (abortRound === undefined || (typeof abortRound === 'number' && Number.isSafeInteger(abortRound))) {
+      return { ...base, type: data.type, target: data.target, abortRound }
+    }
   }
-  if (data.type === 'point' && 'cell' in data) {
+  if (data.type === 'lock' && 'locked' in data && typeof data.locked === 'boolean') {
+    return { ...base, type: data.type, locked: data.locked }
+  }
+  if ((data.type === 'point' || data.type === 'move') && 'cell' in data) {
     const [cell] = readMoves([data.cell])
-    return { ...base, type: 'point', cell }
+    if (data.type === 'point') return { ...base, type: data.type, cell }
+    if ('turn' in data && typeof data.turn === 'number' && Number.isSafeInteger(data.turn)) {
+      return { ...base, type: data.type, turn: data.turn, cell }
+    }
   }
-  if (data.type !== 'move' || !('cell' in data) || !('turn' in data) ||
-      typeof data.turn !== 'number' || !Number.isSafeInteger(data.turn)) {
-    throw new Error('请求格式无效。')
-  }
-  const [cell] = readMoves([data.cell])
-  return { ...base, type: 'move', turn: data.turn, cell }
+  throw new Error('请求格式无效。')
+}
+
+function isLobbyCommand(command: RoomCommand): command is RoomCommand & LobbyCommand {
+  return command.type === 'challenge' || command.type === 'challenge-reply' || command.type === 'challenge-cancel' ||
+    command.type === 'leave-table' || command.type === 'kick' || command.type === 'lock'
 }
 
 export class GomokuRoom extends DurableObject<unknown> {
-  private lastPoint: Record<Seat, number> = { host: -Infinity, guest: -Infinity }
-  constructor(ctx: DurableObjectState, env: unknown) {
-    super(ctx, env)
-    const stored = ctx.storage.kv.get<Room | LegacyRoom>('room')
-    if (!stored || 'host' in stored) return
-
-    ctx.blockConcurrencyWhile(async () => {
-      const expiresAt = await ctx.storage.getAlarm() ?? Date.now() + roomLifetime
-      // Keep both existing seats and the current colors, then alternate from this round.
-      const hostFirst: Stone = stored.match.round % 2 === 1 ? 'black' : 'white'
-      const room: Room = {
-        host: stored.black,
-        guest: stored.white,
-        expiresAt,
-        match: { ...initialMatch, ...stored.match },
-        settings: { ...defaultRoomSettings, hostFirst },
-      }
-      await this.save(room)
-    })
-  }
+  private lastPoint = new Map<string, number>()
 
   private room() {
-    return this.ctx.storage.kv.get<Room>('room')
+    const room = this.ctx.storage.kv.get<Room>('room')
+    return room?.version === 2 ? room : undefined
   }
 
   private save(room: Room) {
     this.ctx.storage.kv.put('room', room)
-    return this.ctx.storage.setAlarm(Math.min(room.expiresAt, room.match.deadline ?? room.expiresAt))
+    return this.ctx.storage.setAlarm(nextRoomAlarm(room))
   }
 
   async reserveInvite(invite: Invite) {
@@ -108,14 +98,16 @@ export class GomokuRoom extends DurableObject<unknown> {
   }
 
   async releaseInvite(roomId: string) {
-    if (this.ctx.storage.kv.get<Invite>('invite')?.roomId === roomId) {
-      await this.ctx.storage.deleteAll()
-    }
+    if (this.ctx.storage.kv.get<Invite>('invite')?.roomId === roomId) await this.ctx.storage.deleteAll()
   }
 
   async create(token: string, settings: RoomSettings, inviteCode: string, expiresAt: number) {
-    if (this.room()) return false
-    await this.save({ host: token, guest: null, settings, match: initialMatch, inviteCode, expiresAt })
+    if (this.ctx.storage.kv.get('room')) return false
+    const owner = newMember([], token, Date.now())
+    await this.save({
+      version: 2, ownerId: owner.id, members: [owner], locked: false, challenges: [], table: null,
+      aborted: false, match: initialMatch, settings, inviteCode, expiresAt,
+    })
     return true
   }
 
@@ -123,17 +115,14 @@ export class GomokuRoom extends DurableObject<unknown> {
     const room = this.room()
     const now = Date.now()
     if (!room || now >= room.expiresAt) return 'missing'
-    if (seatFor(room, token)) return 'joined'
-    if (room.guest) return 'full'
-    const current = position(room.match.moves)
-    const over = current.winner || current.draw || room.match.timedOut
-    const deadline = over ? null : room.pausedRemaining != null
-      ? now + room.pausedRemaining : turnDeadline(room.settings, now)
-    const match = { ...room.match, deadline, revision: room.match.revision + 1 }
-    const joined = { ...room, guest: token, pausedRemaining: null, match }
-    const persisted = this.save(joined)
-    this.broadcast(joined)
-    await persisted
+    if (memberFor(room, token)) return 'joined'
+    if (this.ctx.storage.kv.get(`ban:${token}`)) return 'kicked'
+    if (room.locked) return 'locked'
+
+    const available = makeSpace(settleRoom(room, now), now)
+    if (available.members.length >= roomCapacity) return 'full'
+    const joined = { ...available, members: [...available.members, newMember(available.members, token, now)] }
+    await this.publish(joined)
     return 'joined'
   }
 
@@ -141,172 +130,223 @@ export class GomokuRoom extends DurableObject<unknown> {
     const room = this.room()
     const now = Date.now()
     if (!room || now >= room.expiresAt) return 'missing'
-    if (seatFor(room, token) !== 'guest') return 'forbidden'
-
-    const settled = expireTurn(room.match, now)
-    const pausedRemaining = settled.deadline === null ? null : settled.deadline - now
-    const match = {
-      ...settled, revision: settled.revision + 1, deadline: null,
-      undo: null, undoReply: null, rematch: [],
+    const member = memberFor(room, token)
+    if (!member) return 'forbidden'
+    const updated = removeMember(settleRoom(room, now), member.id)
+    this.disconnectMember(member.id, 4405, '你已退出房间。')
+    if (updated.members.length) await this.publish(updated)
+    else {
+      await this.ctx.storage.deleteAll()
+      await this.ctx.storage.deleteAlarm()
     }
-    const updated = { ...room, guest: null, match, pausedRemaining, hint: undefined }
-    const persisted = this.save(updated)
-    for (const socket of this.ctx.getWebSockets()) {
-      if (this.socketSeat(socket) !== 'guest') continue
-      socket.serializeAttachment(null)
-      if (socket.readyState === WebSocket.OPEN) socket.close(4405, '座位已释放，可以使用邀请链接重新加入。')
-    }
-    this.broadcast(updated)
-    await persisted
     return 'left'
   }
 
   async fetch(request: Request) {
-    const [protocol, token, capability] = request.headers.get('Sec-WebSocket-Protocol')?.split(',').map((value) => value.trim()) ?? []
+    const [protocol, token] = request.headers.get('Sec-WebSocket-Protocol')?.split(',').map((value) => value.trim()) ?? []
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' ||
         protocol !== roomProtocol || !token || !roomTokenPattern.test(token)) {
       return new Response(null, { status: 400 })
     }
 
-    let room = this.room()
+    const room = this.room()
     const now = Date.now()
     const validRoom = room && now < room.expiresAt ? room : undefined
-    const seat = validRoom ? seatFor(validRoom, token) : null
+    const member = validRoom && memberFor(validRoom, token)
     const { 0: client, 1: server } = new WebSocketPair()
-    this.ctx.acceptWebSocket(server, capability === roomPointCapability ? [roomPointCapability] : [])
-    if (room && seat) {
-      const settled = expireTurn(room.match, now)
-      if (settled !== room.match) {
-        room = { ...room, match: settled, hint: undefined }
-        const persisted = this.save(room)
-        this.broadcast(room)
-        server.serializeAttachment(seat)
-        this.sendState(server, seat, room)
-        await persisted
-      } else {
-        server.serializeAttachment(seat)
-        this.sendState(server, seat, room)
-      }
+    this.ctx.acceptWebSocket(server, member ? [member.id] : [])
+    if (validRoom && member) {
+      server.serializeAttachment(member.id)
+      const current = settleRoom(validRoom, now)
+      if (member.offlineSince !== null) {
+        await this.publish({
+          ...current, members: current.members.map((entry) => entry.id === member.id ? { ...entry, offlineSince: null } : entry),
+        })
+      } else if (current !== validRoom) await this.publish(current)
+      else this.sendState(server, member.id, current, this.publicState(current))
+    } else if (validRoom && this.ctx.storage.kv.get(`ban:${token}`)) {
+      this.endSocket(server, 4406, '你已被房主移出房间。')
     } else {
-      server.close(validRoom ? 4403 : 4404, validRoom ? '座位验证失败。' : '房间不存在或已过期。')
+      this.endSocket(server, validRoom ? 4403 : 4404, validRoom ? '成员凭证已失效，请重新加入。' : '房间不存在或已过期。')
     }
 
     return new Response(null, {
-      status: 101,
-      webSocket: client,
+      status: 101, webSocket: client,
       headers: { 'Sec-WebSocket-Protocol': roomProtocol },
     })
   }
 
-  async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
+  async webSocketMessage(socket: WebSocket, raw: string | ArrayBuffer) {
     const room = this.room()
-    const seat = this.socketSeat(socket)
-    if (!room || !seat) return
+    const memberId = this.socketMember(socket)
+    if (!room) {
+      this.endSocket(socket, 4404, '房间不存在或已过期。')
+      return
+    }
+    if (!memberId || !room.members.some((member) => member.id === memberId)) return
     const now = Date.now()
     if (now >= room.expiresAt) {
-      socket.close(4404, '房间已过期。')
+      this.endSocket(socket, 4404, '房间已过期。')
       return
     }
 
+    const current = settleRoom(room, now)
     let command: RoomCommand | undefined
-    const expired = expireTurn(room.match, now)
-    const current = expired === room.match ? room : { ...room, match: expired, hint: undefined }
-    let updated = current
+    let updated: Room
     try {
-      command = readCommand(message)
-      if (command.type === 'point') {
-        if (current !== room) {
-          const persisted = this.save(current)
-          this.broadcast(current)
+      command = readCommand(raw)
+      if (isLobbyCommand(command)) updated = this.applyLobby(current, memberId, command, now)
+      else {
+        const table = tableSides(current)
+        const side = table?.black === memberId ? 'black' : table?.white === memberId ? 'white' : null
+        if (command.type === 'point') {
+          const persisted = current !== room ? this.publish(current) : undefined
+          const opponent = side && table ? table[side === 'black' ? 'white' : 'black'] : null
+          if (opponent && command.round === current.match.round) this.point(memberId, opponent, command.cell, command.round, now)
           await persisted
-        }
-        if (room.guest && command.round === current.match.round) {
-          this.point(seat, command.cell, command.round, now)
-        }
-        return
-      }
-      if (!room.guest) throw new Error('等好友加入后就能落子。')
-      const side = seatSide(room.settings, current.match.round, seat)
-      if (command.type === 'hint') {
-        checkRoomRevision(current.match, command)
-        if (current.hint?.seat === seat) {
-          this.sendState(socket, seat, current, command.requestId)
           return
         }
-        const match = consumeHint(current.match, side, room.settings, now)
-        const suggestion = suggestMove(match.moves)
-        if (!suggestion) throw new Error('当前没有可以提示的落点。')
-        updated = { ...current, match, hint: { seat, suggestion } }
-      } else {
-        const match = playOnline(current.match, side, command, room.settings, now)
-        const hint = match.moves === current.match.moves && match.round === current.match.round ? current.hint : undefined
-        updated = { ...current, match, hint }
+        if (!side) throw new Error('只有本局的两位玩家可以操作棋局。')
+        updated = this.applyMatch(current, memberId, side, command, now)
       }
     } catch (error) {
-      if (current !== room) {
-        const persisted = this.save(current)
-        this.broadcast(current)
-        await persisted
-      }
+      if (current !== room) await this.publish(current)
       const detail = error instanceof SyntaxError || !(error instanceof Error) ? '请求格式无效。' : error.message
       this.send(socket, { type: 'error', requestId: command?.requestId, message: detail })
       return
     }
-    const persisted = this.save(updated)
-    this.broadcast(updated, socket)
-    this.sendState(socket, seat, updated, command.requestId)
-    await persisted
+
+    if (updated !== room) await this.publish(updated, socket, command.requestId)
+    else this.sendState(socket, memberId, updated, this.publicState(updated), command.requestId)
+  }
+
+  private applyLobby(room: Room, memberId: string, command: RoomCommand & LobbyCommand, now: number): Room {
+    switch (command.type) {
+      case 'challenge': return createChallenge(room, memberId, command.target, now)
+      case 'challenge-reply': return resolveChallenge(room, memberId, command.challengeId, command.accept ? 'accept' : 'decline', now)
+      case 'challenge-cancel': return resolveChallenge(room, memberId, command.challengeId, 'cancel', now)
+      case 'leave-table':
+        if (!isPlaying(room, memberId) || command.round !== room.match.round) throw new Error('棋桌已更新。')
+        return clearTable(room)
+      case 'lock':
+      case 'kick':
+        if (memberId !== room.ownerId) throw new Error('只有房主可以管理房间。')
+        if (command.type === 'lock') return { ...room, locked: command.locked }
+        if (command.target === memberId) throw new Error('房主可以通过退出房间离开。')
+        const target = room.members.find((member) => member.id === command.target)
+        if (!target) throw new Error('这位成员已经离开。')
+        if (isPlaying(room, target.id) && command.abortRound !== room.match.round) {
+          throw new Error('这位成员在棋桌上，请确认后移出。')
+        }
+        this.ctx.storage.kv.put(`ban:${target.token}`, true)
+        this.disconnectMember(target.id, 4406, '你已被房主移出房间。')
+        return removeMember(room, target.id)
+    }
+  }
+
+  private applyMatch(
+    room: Room, memberId: string, side: Stone,
+    command: Exclude<RoomCommand, LobbyCommand | { type: 'point' }>, now: number,
+  ): Room {
+    if (command.type === 'hint') {
+      checkRoomRevision(room.match, command)
+      if (room.hint?.memberId === memberId) return room
+      const match = consumeHint(room.match, side, room.settings, now)
+      const suggestion = suggestMove(match.moves)
+      if (!suggestion) throw new Error('当前没有可以提示的落点。')
+      return { ...room, match, hint: { memberId, suggestion } }
+    }
+
+    const match = playOnline(room.match, side, command, room.settings, now)
+    if (match === room.match) return room
+    const changedBoard = match.moves !== room.match.moves || match.round !== room.match.round
+    const updated = { ...room, match, hint: changedBoard ? undefined : room.hint }
+    return canChallenge(updated) ? updated : { ...updated, challenges: [] }
+  }
+
+  async webSocketClose(socket: WebSocket) {
+    const room = this.room()
+    const memberId = this.socketMember(socket)
+    if (!room || !memberId || this.ctx.getWebSockets(memberId).some((other) =>
+      other !== socket && other.readyState === WebSocket.OPEN)) return
+    const now = Date.now()
+    if (now >= room.expiresAt || !room.members.some((member) => member.id === memberId && member.offlineSince === null)) return
+    const current = settleRoom(room, now)
+    await this.publish({
+      ...current, members: current.members.map((member) => member.id === memberId ? { ...member, offlineSince: now } : member),
+    }, undefined, undefined, socket)
+  }
+
+  async webSocketError(socket: WebSocket) {
+    await this.webSocketClose(socket)
   }
 
   async alarm() {
     const room = this.room()
-    if (!room) {
-      if (!this.lookupInvite()) await this.ctx.storage.deleteAll()
-      return
-    }
     const now = Date.now()
-    if (now >= room.expiresAt) {
-      for (const socket of this.ctx.getWebSockets()) socket.close(4404, '房间已过期。')
-      await this.ctx.storage.deleteAll()
+    if (!room || now >= room.expiresAt) {
+      if (!this.lookupInvite()) {
+        for (const socket of this.ctx.getWebSockets()) this.endSocket(socket, 4404, '房间已过期。')
+        await this.ctx.storage.deleteAll()
+      }
       return
     }
-
-    const match = expireTurn(room.match, now)
-    const updated = { ...room, match, hint: match === room.match ? room.hint : undefined }
-    const persisted = this.save(updated)
-    if (match !== room.match) this.broadcast(updated)
-    await persisted
+    const settled = settleRoom(room, now)
+    if (settled === room) await this.save(room)
+    else await this.publish(settled)
   }
 
-  private socketSeat(socket: WebSocket): Seat | null {
-    const seat = socket.deserializeAttachment()
-    if (seat === 'host' || seat === 'black') return 'host'
-    if (seat === 'guest' || seat === 'white') return 'guest'
-    return null
+  private socketMember(socket: WebSocket) {
+    const id: unknown = socket.deserializeAttachment()
+    return typeof id === 'string' && roomTokenPattern.test(id) ? id : null
   }
 
-  private broadcast(room: Room, sender?: WebSocket) {
+  private disconnectMember(id: string, code: RoomCloseCode, reason: string) {
+    this.lastPoint.delete(id)
+    for (const socket of this.ctx.getWebSockets(id)) {
+      socket.serializeAttachment(null)
+      this.endSocket(socket, code, reason)
+    }
+  }
+
+  private publish(room: Room, sender?: WebSocket, requestId?: number, except?: WebSocket) {
+    const persisted = this.save(room)
+    const state = this.publicState(room)
     for (const socket of this.ctx.getWebSockets()) {
-      if (socket === sender) continue
-      const seat = this.socketSeat(socket)
-      if (seat) this.sendState(socket, seat, room)
+      if (socket === sender || socket === except) continue
+      const id = this.socketMember(socket)
+      if (id) this.sendState(socket, id, room, state)
+    }
+    const senderId = sender && this.socketMember(sender)
+    if (sender && senderId) this.sendState(sender, senderId, room, state, requestId)
+    return persisted
+  }
+
+  private point(sender: string, opponent: string, cell: Cell, round: number, now: number) {
+    if (now - (this.lastPoint.get(sender) ?? -Infinity) < 450) return
+    this.lastPoint.set(sender, now)
+    for (const socket of this.ctx.getWebSockets(opponent)) this.send(socket, { type: 'point', cell, round })
+  }
+
+  private publicState(room: Room) {
+    return {
+      type: 'state' as const, ownerId: room.ownerId, locked: room.locked, table: tableSides(room),
+      members: room.members.map(({ id, name, avatar, offlineSince }) => ({ id, name, avatar, online: offlineSince === null })),
+      canChallenge: canChallenge(room), aborted: room.aborted, match: room.match,
+      settings: room.settings, serverTime: Date.now(), inviteCode: room.inviteCode,
     }
   }
 
-  private point(sender: Seat, cell: Cell, round: number, now: number) {
-    if (now - this.lastPoint[sender] < 450) return
-    this.lastPoint[sender] = now
-    for (const socket of this.ctx.getWebSockets(roomPointCapability)) {
-      const seat = this.socketSeat(socket)
-      if (seat && seat !== sender) this.send(socket, { type: 'point', cell, round })
-    }
-  }
-
-  private sendState(socket: WebSocket, seat: Seat, room: Room, requestId?: number) {
+  private sendState(
+    socket: WebSocket, memberId: string, room: Room,
+    state: Omit<RoomSnapshot, 'memberId' | 'side' | 'hint' | 'challenge' | 'requestId'>, requestId?: number,
+  ) {
+    if (!room.members.some((member) => member.id === memberId)) return
+    const side = state.table?.black === memberId ? 'black' : state.table?.white === memberId ? 'white' : null
     this.send(socket, {
-      type: 'state', side: seatSide(room.settings, room.match.round, seat), seat, ready: room.guest !== null,
-      match: room.match, settings: room.settings, serverTime: Date.now(), inviteCode: room.inviteCode, requestId,
-      hint: room.hint?.seat === seat && !room.match.timedOut ? room.hint.suggestion : undefined,
+      ...state, memberId, side, requestId,
+      challenge: room.challenges.find(({ from, to }) => from === memberId || to === memberId),
+      hint: room.hint?.memberId === memberId ? room.hint.suggestion : undefined,
     })
   }
 
@@ -314,7 +354,13 @@ export class GomokuRoom extends DurableObject<unknown> {
     try {
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message))
     } catch {
-      // Disconnected players receive the persisted state when they reconnect.
+      // Reconnecting members receive the persisted room state.
     }
+  }
+
+  private endSocket(socket: WebSocket, code: RoomCloseCode, message: string) {
+    if (socket.readyState !== WebSocket.OPEN) return
+    this.send(socket, { type: 'closed', code, message })
+    socket.close(code, message)
   }
 }

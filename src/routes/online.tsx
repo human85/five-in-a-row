@@ -5,7 +5,7 @@ import { Masthead } from '../components/Masthead'
 import { defaultRoomSettings, hintLimits, normalizeInviteCode, turnLimits, undoLimits } from '../game/online'
 import type { RoomSettings } from '../game/online'
 import { enableSound } from '../game/moveSound'
-import { claimRoomSeat, requestRoom, saveRoomToken } from '../game/roomClient'
+import { joinRoom, requestRoom, saveRoomToken } from '../game/roomClient'
 
 export const Route = createFileRoute('/online')({ component: Lobby })
 
@@ -25,7 +25,7 @@ function Lobby() {
   const join = useMutation({
     mutationFn: async (code: string) => {
       const { roomId } = await requestRoom<{ roomId: string }>('/api/rooms/by-code', { body: { code } })
-      await claimRoomSeat(roomId)
+      await joinRoom(roomId)
       return roomId
     },
     onSuccess: (roomId) => { void navigate({ to: '/online/$roomId', params: { roomId } }) },
@@ -39,7 +39,7 @@ function Lobby() {
         <div className="introduction"><h1>好友联机</h1></div>
         <section className="online-lobby" aria-labelledby="online-lobby-title">
           <h2 className="section-title" id="online-lobby-title">开一局五子棋</h2>
-          <p>设置规则后，把邀请链接或邀请码发给好友。</p>
+          <p>把邀请链接或邀请码发给好友。进房后可以观战，或邀请一位好友对弈。</p>
           <form onSubmit={(event) => {
             event.preventDefault()
             if (busy) return

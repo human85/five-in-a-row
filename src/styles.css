@@ -462,6 +462,63 @@ dialog li + li { margin-top: 7px; }
 }
 .turn-clock[data-urgent='true'] { color: #aa281e; }
 .room-board { display: grid; gap: 9px; min-width: 0; }
+.room-overview, .room-entry, .room-challenge, .roster-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.room-overview {
+  min-height: 46px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--wood-ink);
+}
+.room-overview a { color: var(--wood-ink); font-size: 0.9rem; text-underline-offset: 4px; }
+.table-players { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 0; margin: 0; list-style: none; }
+.table-players li { display: flex; align-items: center; gap: 6px; }
+.table-players small { color: var(--muted); }
+.table-players .room-avatar { width: 28px; }
+.room-entry, .room-challenge { padding: 10px 12px; border: 1px solid var(--line-soft); background: #fff8f09c; }
+.room-challenge { border-inline-start: 3px solid var(--accent); }
+.room-entry p, .room-challenge p { margin: 0; }
+.room-challenge > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.room-roster { scroll-margin-top: 12px; }
+.roster-heading { margin-bottom: 6px; }
+.roster-heading h2 { margin: 0; }
+.roster-heading small { color: var(--muted); font-size: 0.8rem; font-weight: 500; white-space: nowrap; }
+.roster-list {
+  max-height: min(42vh, 340px);
+  min-height: min(64px, 42vh);
+  overflow-y: auto;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-block: 1px solid var(--line-soft);
+}
+.roster-member {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 9px;
+  padding: 7px 6px;
+  min-height: 62px;
+}
+.roster-member + .roster-member { border-top: 1px solid var(--line-soft); }
+.roster-member :focus-visible { outline-offset: 1px; }
+.room-avatar {
+  flex: none;
+  display: inline-block;
+  width: 40px;
+  aspect-ratio: 1;
+  border: 1px solid #4e38284a;
+  background: #ecdcc9 url('/room-avatars.webp') var(--avatar-x) var(--avatar-y) / 400% 400%;
+}
+.roster-identity { min-width: 0; flex: 1 0 6ch; display: grid; gap: 1px; overflow-wrap: anywhere; }
+.roster-identity small { color: var(--muted); }
+.member-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-inline-start: auto; }
+.member-actions .outline, .roster-heading .outline { padding-inline: 8px; font-size: 0.9rem; }
 .board-clock {
   display: flex;
   align-items: center;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { roomPointCapability, roomProtocol } from './online'
+import { roomProtocol } from './online'
 import type { RoomCommand, RoomMessage } from './online'
 import type { Cell } from './position'
 
@@ -45,7 +45,7 @@ export async function requestRoom<T>(path: string, options?: { token?: string; b
   throw new Error(message)
 }
 
-export async function claimRoomSeat(roomId: string) {
+export async function joinRoom(roomId: string) {
   const token = savedRoomToken(roomId) ?? crypto.randomUUID()
   saveRoomToken(roomId, token)
   await requestRoom(`/api/rooms/${roomId}/join`, { token })
@@ -53,10 +53,10 @@ export async function claimRoomSeat(roomId: string) {
 }
 
 type RoomSnapshot = Extract<RoomMessage, { type: 'state' }> & { receivedAt: number }
-type Connection = 'connecting' | 'ready' | 'retrying' | 'closed'
-type Seat = { token: string }
+type Connection = 'connecting' | 'ready' | 'retrying' | 'closed' | 'removed' | 'expired'
+type Membership = { token: string }
 
-export function useRoomSocket(roomId: string, seat: Seat | null) {
+export function useRoomSocket(roomId: string, membership: Membership | null) {
   const socket = useRef<WebSocket | null>(null)
   const nextId = useRef(0)
   const waiting = useRef<{ id: number; timer: number } | null>(null)
@@ -73,8 +73,8 @@ export function useRoomSocket(roomId: string, seat: Seat | null) {
   }
 
   useEffect(() => {
-    if (!seat) return
-    const { token } = seat
+    if (!membership) return
+    const { token } = membership
     setConnection('connecting')
     setError('')
     let active = true
@@ -84,12 +84,28 @@ export function useRoomSocket(roomId: string, seat: Seat | null) {
     const url = new URL(`/api/rooms/${roomId}/socket`, window.location.origin)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
 
+    function disconnected(code: number, reason: string) {
+      clearPending()
+      window.clearTimeout(pointTimer)
+      setPoint(null)
+      if (code === 4403 || code === 4405) clearRoomToken(roomId)
+      setSnapshot(null)
+      setConnection(code === 4406 ? 'removed' : code === 4404 ? 'expired' : 'closed')
+      setError(reason)
+    }
+
     function connect() {
-      const current = new WebSocket(url, [roomProtocol, token, roomPointCapability])
+      const current = new WebSocket(url, [roomProtocol, token])
       socket.current = current
       current.onmessage = (event) => {
         if (!active) return
         const message = JSON.parse(event.data) as RoomMessage
+        if (message.type === 'closed') {
+          current.onclose = null
+          current.close()
+          disconnected(message.code, message.message)
+          return
+        }
         if (message.type === 'point') {
           window.clearTimeout(pointTimer)
           setPoint(message)
@@ -105,21 +121,24 @@ export function useRoomSocket(roomId: string, seat: Seat | null) {
         const receivedAt = performance.now()
         if (retries) setError('')
         retries = 0
-        setSnapshot((previous) => !previous || previous.match.revision <= message.match.revision
-          ? { ...message, receivedAt } : previous)
+        setSnapshot((previous) => {
+          if (!previous) return { ...message, receivedAt }
+          if (previous.match.revision > message.match.revision) return previous
+          const { moves } = previous.match
+          const sameMoves = previous.match.round === message.match.round && moves.length === message.match.moves.length && moves.every((cell, index) =>
+            cell.row === message.match.moves[index].row && cell.col === message.match.moves[index].col)
+          return { ...message, receivedAt, match: sameMoves ? { ...message.match, moves } : message.match }
+        })
         setConnection('ready')
       }
       current.onclose = ({ code, reason }) => {
         if (!active) return
-        clearPending()
-        window.clearTimeout(pointTimer)
-        setPoint(null)
-        if (code === 4403 || code === 4404 || code === 4405) {
-          if (code === 4405) clearRoomToken(roomId)
-          setSnapshot(null)
-          setConnection('closed')
-          setError(reason)
+        if ([4403, 4404, 4405, 4406].includes(code)) {
+          disconnected(code, reason)
         } else {
+          clearPending()
+          window.clearTimeout(pointTimer)
+          setPoint(null)
           setConnection('retrying')
           reconnect = window.setTimeout(connect, Math.min(500 * 2 ** retries++, 5000))
         }
@@ -136,7 +155,7 @@ export function useRoomSocket(roomId: string, seat: Seat | null) {
       socket.current?.close()
       socket.current = null
     }
-  }, [roomId, seat])
+  }, [roomId, membership])
 
   function send(command: RoomCommand) {
     const current = socket.current

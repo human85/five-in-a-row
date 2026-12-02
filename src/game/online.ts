@@ -3,8 +3,8 @@ import type { Cell, Stone } from './position.ts'
 
 export const roomIdPattern = /^[0-9a-f]{32}$/
 export const roomTokenPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-export const roomProtocol = 'luozi-room-v1'
-export const roomPointCapability = 'point-v1'
+export const roomProtocol = 'luozi-room-v2'
+export const roomCapacity = 32
 export const roomLifetime = 7 * 24 * 60 * 60 * 1000
 export const inviteAlphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
 export const inviteCodeLength = 8
@@ -55,10 +55,26 @@ type MatchCommand = CommandBase & (
   | { type: 'undo-cancel' }
   | { type: 'undo-reply'; accept: boolean }
 )
-export type RoomCommand = MatchCommand | (CommandBase & ({ type: 'hint' } | { type: 'point'; cell: Cell }))
+export type LobbyCommand =
+  | { type: 'challenge'; target: string }
+  | { type: 'challenge-reply'; challengeId: string; accept: boolean }
+  | { type: 'challenge-cancel'; challengeId: string }
+  | { type: 'leave-table' }
+  | { type: 'kick'; target: string; abortRound?: number }
+  | { type: 'lock'; locked: boolean }
+export type RoomCommand = MatchCommand | (CommandBase & (LobbyCommand | { type: 'hint' } | { type: 'point'; cell: Cell }))
+
+export type RoomMember = { id: string; name: string; avatar: number; online: boolean }
+export type Challenge = { id: string; from: string; to: string; expiresAt: number }
+export type RoomSnapshot = {
+  type: 'state'; memberId: string; ownerId: string; members: RoomMember[]; locked: boolean
+  table: Record<Stone, string> | null; side: Stone | null; canChallenge: boolean; aborted: boolean; challenge?: Challenge
+  match: Match; settings: RoomSettings; serverTime: number; inviteCode: string; hint?: RoomHint; requestId?: number
+}
 
 export type RoomMessage =
-  | { type: 'state'; side: Stone; seat: 'host' | 'guest'; ready: boolean; match: Match; settings: RoomSettings; serverTime: number; inviteCode?: string; hint?: RoomHint; requestId?: number }
+  | RoomSnapshot
+  | { type: 'closed'; code: 4403 | 4404 | 4405 | 4406; message: string }
   | { type: 'error'; message: string; requestId?: number }
   | { type: 'point'; cell: Cell; round: number }
 
@@ -69,11 +85,6 @@ export const initialMatch: Match = {
 
 export function otherSide(side: Stone): Stone {
   return side === 'black' ? 'white' : 'black'
-}
-
-export function seatSide(settings: RoomSettings, round: number, seat: 'host' | 'guest'): Stone {
-  const host = round % 2 === 1 ? settings.hostFirst : otherSide(settings.hostFirst)
-  return seat === 'host' ? host : otherSide(host)
 }
 
 export function turnDeadline(settings: RoomSettings, now: number) {

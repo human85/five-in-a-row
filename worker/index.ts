@@ -106,17 +106,19 @@ export default {
         const authorization = request.headers.get('Authorization')
         const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : null
         if (!token || !roomTokenPattern.test(token)) {
-          return roomResponse({ error: '座位凭证无效。' }, 401)
+          return roomResponse({ error: '成员凭证无效。' }, 401)
         }
         if (action === 'leave') {
           const result = await room.leave(token)
           if (result === 'left') return roomResponse({ left: true })
-          if (result === 'forbidden') return roomResponse({ error: '只有受邀玩家可以释放自己的座位。' }, 403)
+          if (result === 'forbidden') return roomResponse({ error: '你已离开这个房间。' }, 403)
           return roomResponse({ error: '房间不存在或已过期。' }, 404)
         }
         const result = await room.join(token)
         if (result === 'joined') return roomResponse({ joined: true })
         if (result === 'full') return roomResponse({ error: '房间已满。' }, 409)
+        if (result === 'kicked') return roomResponse({ error: '你已被房主移出房间。' }, 403)
+        if (result === 'locked') return roomResponse({ error: '房主已锁定房间，暂时无法加入。' }, 403)
       }
     }
     return roomResponse({ error: '房间不存在或已过期。' }, 404)

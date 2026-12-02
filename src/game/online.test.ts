@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   consumeHint, defaultRoomSettings, expireTurn, formatInviteCode, initialMatch,
-  normalizeInviteCode, playOnline, seatSide, validInviteCode,
+  normalizeInviteCode, playOnline, validInviteCode,
 } from './online.ts'
 import type { Match, RoomSettings } from './online.ts'
 
@@ -26,7 +26,7 @@ test('online moves require the correct seat, current round and turn, and a free 
   assert.deepEqual(initialMatch.moves, [])
 })
 
-test('both seats must approve a rematch, then they switch colors and reset the round', () => {
+test('both seats must approve a rematch before the round resets', () => {
   const rematch = { type: 'rematch', round: 1 } as const
   const match: Match = {
     ...initialMatch,
@@ -40,9 +40,6 @@ test('both seats must approve a rematch, then they switch colors and reset the r
   assert.equal(playOnline(offered, 'black', rematch), offered)
   const restarted = playOnline(offered, 'white', rematch, settings, 1000)
   assert.deepEqual(restarted, { ...initialMatch, round: 2, revision: 2, deadline: 31_000 })
-  assert.equal(seatSide(settings, match.round, 'host'), 'white')
-  assert.equal(seatSide(settings, restarted.round, 'host'), 'black')
-  assert.equal(seatSide(settings, restarted.round, 'guest'), 'white')
   assert.throws(() => playOnline(restarted, 'black', rematch), /棋局已更新/)
 })
 
