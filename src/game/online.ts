@@ -5,6 +5,20 @@ export const roomIdPattern = /^[0-9a-f]{32}$/
 export const roomTokenPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 export const roomProtocol = 'luozi-room-v1'
 export const roomLifetime = 7 * 24 * 60 * 60 * 1000
+export const inviteAlphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+export const inviteCodeLength = 8
+
+export function normalizeInviteCode(value: string) {
+  return value.toUpperCase().replace(/[\s-]/g, '')
+}
+
+export function validInviteCode(code: string) {
+  return code.length === inviteCodeLength && [...code].every((character) => inviteAlphabet.includes(character))
+}
+
+export function formatInviteCode(code: string) {
+  return `${code.slice(0, 4)}-${code.slice(4)}`
+}
 
 export const turnLimits = [0, 15, 30, 60, 120] as const
 export const undoLimits = [0, 1, 3, 5, -1] as const
@@ -38,7 +52,7 @@ export type RoomCommand = CommandBase & (
 )
 
 export type RoomMessage =
-  | { type: 'state'; side: Stone; seat: 'host' | 'guest'; ready: boolean; match: Match; settings: RoomSettings; serverTime: number; requestId?: number }
+  | { type: 'state'; side: Stone; seat: 'host' | 'guest'; ready: boolean; match: Match; settings: RoomSettings; serverTime: number; inviteCode?: string; requestId?: number }
   | { type: 'error'; message: string; requestId?: number }
 
 export const initialMatch: Match = {

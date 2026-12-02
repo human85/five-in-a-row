@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { roomProtocol } from './online'
-import type { RoomCommand, RoomMessage, RoomSettings } from './online'
+import type { RoomCommand, RoomMessage } from './online'
 
 const volatileTokens = new Map<string, string>()
 
@@ -29,19 +29,26 @@ export function clearRoomToken(roomId: string) {
   }
 }
 
-export async function requestRoom<T>(path: string, options?: { token?: string; settings?: RoomSettings }): Promise<T> {
+export async function requestRoom<T>(path: string, options?: { token?: string; body?: object }): Promise<T> {
   const headers = new Headers()
   if (options?.token) headers.set('Authorization', `Bearer ${options.token}`)
-  if (options?.settings) headers.set('Content-Type', 'application/json')
+  if (options?.body) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, {
     method: 'POST', headers,
-    body: options?.settings ? JSON.stringify(options.settings) : undefined,
+    body: options?.body ? JSON.stringify(options.body) : undefined,
   })
   if (response.ok) return response.json()
   const result = await response.json().catch(() => null)
   const message = result && typeof result === 'object' && 'error' in result && typeof result.error === 'string'
     ? result.error : '暂时无法连接房间，请重试。'
   throw new Error(message)
+}
+
+export async function claimRoomSeat(roomId: string) {
+  const token = savedRoomToken(roomId) ?? crypto.randomUUID()
+  saveRoomToken(roomId, token)
+  await requestRoom(`/api/rooms/${roomId}/join`, { token })
+  return token
 }
 
 type RoomSnapshot = Extract<RoomMessage, { type: 'state' }> & { receivedAt: number }

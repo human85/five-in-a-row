@@ -1,21 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Board } from './Board'
 import { GamePreferences } from './GamePreferences'
 import { Hint } from './Hint'
 import { Masthead } from './Masthead'
 import { MoveHistory, sides } from './MoveHistory'
-import { coordinate, position, readMoves } from '../game/position'
-import type { Cell } from '../game/position'
-import { enableSound, useGameFeedback, useGamePreferences } from '../game/presentation'
+import { coordinate, position, readMoves, turnAt } from '../game/position'
+import type { Cell, Stone } from '../game/position'
+import { enableSound } from '../game/moveSound'
+import { useGameFeedback, useGamePreferences } from '../game/presentation'
 
 const SAVE_KEY = 'luozi:game:v1'
 const MODES = { computer: '人机对弈', local: '双人对弈' } as const
 
 type Mode = keyof typeof MODES
-type Session = { mode: Mode; moves: Cell[] }
-const initialSession: Session = { mode: 'computer', moves: [] }
+type GameSettings = { mode: Mode; playerSide: Stone }
+type Session = GameSettings & { moves: Cell[] }
+const initialSession: Session = { mode: 'computer', playerSide: 'black', moves: [] }
 
 function readSession(): Session {
   const value = localStorage.getItem(SAVE_KEY)
@@ -25,7 +27,8 @@ function readSession(): Session {
       (saved.mode !== 'computer' && saved.mode !== 'local')) return initialSession
   const moves = readMoves(saved.moves)
   position(moves)
-  return { mode: saved.mode, moves }
+  const playerSide = 'playerSide' in saved && saved.playerSide === 'white' ? 'white' : 'black'
+  return { mode: saved.mode, playerSide, moves }
 }
 
 async function fetchOpponent(moves: Cell[], signal: AbortSignal) {
@@ -41,7 +44,7 @@ async function fetchOpponent(moves: Cell[], signal: AbortSignal) {
     throw new Error('电脑返回了无效落点')
   }
   const [move] = readMoves([result.cell])
-  if (position(moves.concat(move)).board[move.row][move.col] !== 'white') {
+  if (position(moves.concat(move)).board[move.row][move.col] !== turnAt(moves.length)) {
     throw new Error('电脑返回了无效落点')
   }
   return move
@@ -50,15 +53,17 @@ async function fetchOpponent(moves: Cell[], signal: AbortSignal) {
 export function Game() {
   const [session, setSession] = useState(initialSession)
   const [loaded, setLoaded] = useState(false)
-  const [confirmMode, setConfirmMode] = useState<Mode | null>(null)
+  const [nextGame, setNextGame] = useState<GameSettings | null>(null)
   const rules = useRef<HTMLDialogElement>(null)
   const confirmation = useRef<HTMLDialogElement>(null)
+  const sideId = useId()
   const preferences = useGamePreferences()
-  const { moves, mode } = session
+  const { moves, mode, playerSide } = session
   const { board, line, winner, draw, turn } = useMemo(() => position(moves), [moves])
-  const victory = useGameFeedback(moves, winner, loaded, preferences.value.sound, mode === 'local' || winner === 'black')
+  const victory = useGameFeedback(moves, winner, loaded, preferences.value.sound, mode === 'local' || winner === playerSide)
   const over = winner !== null || draw
-  const computerTurn = loaded && !over && mode === 'computer' && turn === 'white'
+  const computerTurn = loaded && !over && mode === 'computer' && turn !== playerSide
+  const canUndo = moves.length > (mode === 'computer' && playerSide === 'white' ? 1 : 0)
 
   const opponent = useQuery({
     queryKey: ['opponent', moves],
@@ -96,7 +101,7 @@ export function Game() {
 
   function place(cell: Cell) {
     if (!loaded || over || computerTurn || board[cell.row][cell.col] !== null) return
-    if (preferences.value.sound) enableSound()
+    if (preferences.value.sound !== 'off') enableSound()
     setSession((current) => current.moves === moves
       ? { ...current, moves: [...moves, cell] }
       : current)
@@ -104,17 +109,19 @@ export function Game() {
 
   function undo() {
     setSession((current) => {
-      const undoCount = current.mode === 'computer' && current.moves.length % 2 === 0 ? 2 : 1
+      const undoCount = current.mode === 'computer' && turnAt(current.moves.length) === current.playerSide ? 2 : 1
       return { ...current, moves: current.moves.slice(0, -undoCount) }
     })
   }
 
-  function changeGame(nextMode: Mode) {
+  function changeGame(nextMode: Mode, nextSide = playerSide) {
+    const settings = { mode: nextMode, playerSide: nextSide }
+    if (nextMode === 'computer' && nextSide === 'white' && preferences.value.sound !== 'off') enableSound()
     if (moves.length === 0) {
-      setSession({ mode: nextMode, moves: [] })
+      setSession({ ...settings, moves: [] })
       return
     }
-    setConfirmMode(nextMode)
+    setNextGame(settings)
     confirmation.current?.showModal()
   }
 
@@ -149,6 +156,16 @@ export function Game() {
                   </button>
                 ))}
               </div>
+              {mode === 'computer' ? (
+                <div className="computer-side">
+                  <label htmlFor={sideId}>我执</label>
+                  <select id={sideId} value={playerSide} disabled={!loaded}
+                    onChange={(event) => changeGame(mode, event.target.value === 'white' ? 'white' : 'black')}>
+                    <option value="black">黑棋 · 先手</option>
+                    <option value="white">白棋 · 后手</option>
+                  </select>
+                </div>
+              ) : null}
             </section>
             <div className="turn-panel" role="status" aria-atomic="true">
               <span className="turn-icon" aria-hidden="true">
@@ -160,7 +177,7 @@ export function Game() {
               ? <button type="button" className="outline" onClick={() => void opponent.refetch()}>重试电脑落子</button>
               : null}
             <div className="game-actions">
-              <button type="button" disabled={!loaded || moves.length === 0} onClick={undo}>悔棋</button>
+              <button type="button" disabled={!loaded || !canUndo} onClick={undo}>悔棋</button>
               <button type="button" disabled={!loaded} onClick={() => changeGame(mode)}>新棋局</button>
             </div>
             <GamePreferences preferences={preferences} />
@@ -176,19 +193,19 @@ export function Game() {
           <ul>
             <li>黑方先行，双方轮流在 15 × 15 棋盘的空交叉点落子。</li>
             <li>横、竖或斜线率先连成五枚及以上同色棋子的一方获胜。棋盘填满仍无人获胜，则为平局。</li>
-            <li>人机模式中你执黑，悔棋会撤回上一轮。双人模式每次撤回一步。</li>
+            <li>人机模式可以选择执黑或执白，悔棋会撤回自己最近的一手和电脑的应手。双人模式每次撤回一步。</li>
           </ul>
           <button type="submit" className="solid">知道了</button>
         </form>
       </dialog>
-      <dialog ref={confirmation} aria-labelledby="confirmation-title">
+      <dialog ref={confirmation} aria-labelledby="confirmation-title" onClose={() => setNextGame(null)}>
         <form method="dialog">
           <h2 id="confirmation-title">开始新棋局？</h2>
           <p>当前棋谱将被清空。</p>
           <div className="dialog-actions">
             <button type="submit" className="outline">取消</button>
             <button type="submit" className="solid" onClick={() => {
-              if (confirmMode) setSession({ mode: confirmMode, moves: [] })
+              if (nextGame) setSession({ ...nextGame, moves: [] })
             }}>开始</button>
           </div>
         </form>

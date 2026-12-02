@@ -2,25 +2,35 @@ import { useMutation } from '@tanstack/react-query'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { Masthead } from '../components/Masthead'
-import { defaultRoomSettings, turnLimits, undoLimits } from '../game/online'
+import { defaultRoomSettings, normalizeInviteCode, turnLimits, undoLimits } from '../game/online'
 import type { RoomSettings } from '../game/online'
-import { enableSound } from '../game/presentation'
-import { requestRoom, saveRoomToken } from '../game/roomClient'
+import { enableSound } from '../game/moveSound'
+import { claimRoomSeat, requestRoom, saveRoomToken } from '../game/roomClient'
 
 export const Route = createFileRoute('/online')({ component: Lobby })
 
 function Lobby() {
   const navigate = useNavigate()
   const [settings, setSettings] = useState(defaultRoomSettings)
+  const [invite, setInvite] = useState('')
   const [loaded, setLoaded] = useState(false)
   useEffect(() => setLoaded(true), [])
   const create = useMutation({
-    mutationFn: (options: RoomSettings) => requestRoom<{ roomId: string; token: string }>('/api/rooms', { settings: options }),
+    mutationFn: (options: RoomSettings) => requestRoom<{ roomId: string; token: string }>('/api/rooms', { body: options }),
     onSuccess: ({ roomId, token }) => {
       saveRoomToken(roomId, token)
       void navigate({ to: '/online/$roomId', params: { roomId } })
     },
   })
+  const join = useMutation({
+    mutationFn: async (code: string) => {
+      const { roomId } = await requestRoom<{ roomId: string }>('/api/rooms/by-code', { body: { code } })
+      await claimRoomSeat(roomId)
+      return roomId
+    },
+    onSuccess: (roomId) => { void navigate({ to: '/online/$roomId', params: { roomId } }) },
+  })
+  const busy = !loaded || create.isPending || join.isPending
 
   return (
     <>
@@ -29,14 +39,14 @@ function Lobby() {
         <div className="introduction"><h1>好友联机</h1></div>
         <section className="online-lobby" aria-labelledby="online-lobby-title">
           <h2 className="section-title" id="online-lobby-title">开一局五子棋</h2>
-          <p>设置规则后，把房间邀请链接发给好友。</p>
+          <p>设置规则后，把邀请链接或邀请码发给好友。</p>
           <form onSubmit={(event) => {
             event.preventDefault()
-            if (!loaded || create.isPending) return
+            if (busy) return
             enableSound()
             create.mutate(settings)
           }}>
-            <fieldset className="room-settings" aria-label="房间设置" disabled={!loaded || create.isPending}>
+            <fieldset className="room-settings" aria-label="房间设置" disabled={busy}>
                 <label>每步思考时间
                   <select value={settings.turnSeconds} onChange={(event) => {
                     const turnSeconds = turnLimits.find((value) => String(value) === event.target.value)
@@ -67,6 +77,26 @@ function Lobby() {
             </fieldset>
           </form>
           {create.error ? <p className="online-error" role="alert">{create.error.message}</p> : null}
+        </section>
+        <section className="online-lobby" aria-labelledby="join-code-title">
+          <h2 className="section-title" id="join-code-title">用邀请码加入</h2>
+          <form className="code-form" onSubmit={(event) => {
+            event.preventDefault()
+            if (busy) return
+            enableSound()
+            join.mutate(normalizeInviteCode(invite))
+          }}>
+            <label htmlFor="join-code">8 位邀请码</label>
+            <div className="invite-row">
+              <input id="join-code" value={invite} onChange={(event) => setInvite(event.target.value.toUpperCase())}
+                placeholder="ABCD-2345" maxLength={18} required disabled={busy}
+                autoComplete="off" autoCapitalize="characters" spellCheck={false} />
+              <button className="outline" type="submit" disabled={busy}>
+                {join.isPending ? '正在加入…' : '加入房间'}
+              </button>
+            </div>
+          </form>
+          {join.error ? <p className="online-error" role="alert">{join.error.message}</p> : null}
         </section>
       </main>
     </>

@@ -6,21 +6,23 @@ import { GamePreferences } from './GamePreferences'
 import { Masthead } from './Masthead'
 import { MoveHistory, sides } from './MoveHistory'
 import { TurnTimer } from './TurnTimer'
-import { initialMatch, otherSide, undoFrom } from '../game/online'
+import { formatInviteCode, initialMatch, otherSide, undoFrom } from '../game/online'
 import { coordinate, position } from '../game/position'
 import type { Cell } from '../game/position'
-import { enableSound, useGameFeedback, useGamePreferences } from '../game/presentation'
-import { clearRoomToken, requestRoom, savedRoomToken, saveRoomToken, useRoomSocket } from '../game/roomClient'
+import { enableSound } from '../game/moveSound'
+import { useGameFeedback, useGamePreferences } from '../game/presentation'
+import { claimRoomSeat, clearRoomToken, requestRoom, savedRoomToken, useRoomSocket } from '../game/roomClient'
 
 export function OnlineRoom({ roomId }: { roomId: string }) {
   const [seat, setSeat] = useState<{ token: string } | null>(null)
   const [inviteUrl, setInviteUrl] = useState('')
-  const [copyLabel, setCopyLabel] = useState('复制链接')
+  const [copyStatus, setCopyStatus] = useState<{ item: 'link' | 'code'; copied: boolean } | null>(null)
   const leaveDialog = useRef<HTMLDialogElement>(null)
   const navigate = useNavigate()
   const preferences = useGamePreferences()
   const room = useRoomSocket(roomId, seat)
   const { snapshot } = room
+  const code = snapshot?.inviteCode ? formatInviteCode(snapshot.inviteCode) : null
   const match = snapshot?.match ?? initialMatch
   const side = snapshot?.side
   const ready = snapshot?.ready
@@ -40,12 +42,7 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
   const outgoingUndo = match.undo?.side === side
   const revision = { round: match.round, revision: match.revision }
   const join = useMutation({
-    mutationFn: async () => {
-      const token = savedRoomToken(roomId) ?? crypto.randomUUID()
-      saveRoomToken(roomId, token)
-      await requestRoom(`/api/rooms/${roomId}/join`, { token })
-      return token
-    },
+    mutationFn: () => claimRoomSeat(roomId),
     onSuccess: (token) => setSeat({ token }),
   })
   const leave = useMutation({
@@ -62,18 +59,18 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
     setInviteUrl(new URL(`/online/${roomId}`, window.location.origin).href)
   }, [roomId])
 
-  async function copyInvite() {
+  async function copyInvite(item: 'link' | 'code', value: string) {
     try {
-      await navigator.clipboard.writeText(inviteUrl)
-      setCopyLabel('已复制')
+      await navigator.clipboard.writeText(value)
+      setCopyStatus({ item, copied: true })
     } catch {
-      setCopyLabel('请手动复制')
+      setCopyStatus({ item, copied: false })
     }
   }
 
   function place(cell: Cell) {
     if (!canPlay) return
-    if (preferences.value.sound) enableSound()
+    if (preferences.value.sound !== 'off') enableSound()
     room.send({ type: 'move', ...revision, turn: match.moves.length, cell })
   }
 
@@ -112,7 +109,7 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
 
             {(!seat || room.connection === 'closed') && inviteUrl ? (
               <button className="solid" type="button" disabled={join.isPending} onClick={() => {
-                if (preferences.value.sound) enableSound()
+                if (preferences.value.sound !== 'off') enableSound()
                 join.mutate()
               }}>
                 {join.isPending ? '正在加入…' : '加入房间'}
@@ -155,8 +152,20 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
                 <h2 className="section-title">邀请好友</h2>
                 <div className="invite-row">
                   <input aria-label="邀请链接" readOnly value={inviteUrl} onFocus={(event) => event.currentTarget.select()} />
-                  <button className="outline" type="button" onClick={() => void copyInvite()}>{copyLabel}</button>
+                  <button className="outline" type="button" onClick={() => void copyInvite('link', inviteUrl)}>
+                    {copyStatus?.item === 'link' ? copyStatus.copied ? '已复制' : '请手动复制' : '复制链接'}
+                  </button>
                 </div>
+                {code ? (
+                  <div className="invite-row invite-code-row">
+                    <input aria-label="邀请码" readOnly value={code}
+                      onFocus={(event) => event.currentTarget.select()} />
+                    <button className="outline" type="button"
+                      onClick={() => void copyInvite('code', code)}>
+                      {copyStatus?.item === 'code' ? copyStatus.copied ? '已复制' : '请手动复制' : '复制邀请码'}
+                    </button>
+                  </div>
+                ) : null}
                 {rule ? <p className="quiet-note">{rule.turnSeconds ? `每步 ${rule.turnSeconds} 秒` : '不限时'}
                   {' · '}{rule.undoLimit < 0 ? '悔棋不限次' : rule.undoLimit === 0 ? '禁止悔棋' : `每方每局 ${rule.undoLimit} 次悔棋`}</p> : null}
               </section>

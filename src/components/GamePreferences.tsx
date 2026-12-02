@@ -1,11 +1,14 @@
 import { useId } from 'react'
-import { boards, enableSound, stones } from '../game/presentation'
+import { enableSound, moveSounds, playMoveSound } from '../game/moveSound'
+import type { MoveSound } from '../game/moveSound'
+import { boards, stones } from '../game/presentation'
 import type { useGamePreferences } from '../game/presentation'
 
 export function GamePreferences({ preferences }: { preferences: ReturnType<typeof useGamePreferences> }) {
   const { value, change } = preferences
   const boardId = useId()
   const stonesId = useId()
+  const soundId = useId()
   return (
     <details className="game-preferences">
       <summary>外观与声音</summary>
@@ -22,13 +25,22 @@ export function GamePreferences({ preferences }: { preferences: ReturnType<typeo
             {Object.entries(stones).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </div>
-        <label className="sound-setting">
-          <input type="checkbox" checked={value.sound} onChange={(event) => {
-            if (event.target.checked) enableSound()
-            change({ sound: event.target.checked })
-          }} />
-          落子音效
-        </label>
+        <div className="sound-setting preference-field">
+          <label htmlFor={soundId}>落子音效</label>
+          <div className="sound-controls">
+            <select id={soundId} value={value.sound} onChange={(event) => {
+              const sound = event.target.value as MoveSound
+              if (sound !== 'off') enableSound()
+              change({ sound })
+            }}>
+              {Object.entries(moveSounds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+            <button className="outline" type="button" disabled={value.sound === 'off'} onClick={() => {
+              enableSound()
+              playMoveSound(value.sound)
+            }}>试听</button>
+          </div>
+        </div>
       </div>
     </details>
   )

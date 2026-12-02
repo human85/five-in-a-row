@@ -12,7 +12,9 @@ type Seat = 'host' | 'guest'
 type Room = {
   host: string; guest: string | null; match: Match; settings: RoomSettings; expiresAt: number
   pausedRemaining?: number | null
+  inviteCode?: string
 }
+type Invite = { roomId: string; expiresAt: number }
 type LegacyRoom = { black: string; white: string | null; match: Pick<Match, 'moves' | 'round' | 'rematch'> }
 const tokenEncoder = new TextEncoder()
 
@@ -85,9 +87,28 @@ export class GomokuRoom extends DurableObject<unknown> {
     return this.ctx.storage.setAlarm(Math.min(room.expiresAt, room.match.deadline ?? room.expiresAt))
   }
 
-  async create(token: string, settings: RoomSettings) {
+  async reserveInvite(invite: Invite) {
+    const now = Date.now()
+    if (this.lookupInvite() || invite.expiresAt <= now) return false
+    this.ctx.storage.kv.put('invite', invite)
+    await this.ctx.storage.setAlarm(invite.expiresAt)
+    return true
+  }
+
+  lookupInvite() {
+    const invite = this.ctx.storage.kv.get<Invite>('invite')
+    return invite && Date.now() < invite.expiresAt ? invite.roomId : null
+  }
+
+  async releaseInvite(roomId: string) {
+    if (this.ctx.storage.kv.get<Invite>('invite')?.roomId === roomId) {
+      await this.ctx.storage.deleteAll()
+    }
+  }
+
+  async create(token: string, settings: RoomSettings, inviteCode: string, expiresAt: number) {
     if (this.room()) return false
-    await this.save({ host: token, guest: null, settings, match: initialMatch, expiresAt: Date.now() + roomLifetime })
+    await this.save({ host: token, guest: null, settings, match: initialMatch, inviteCode, expiresAt })
     return true
   }
 
@@ -207,7 +228,10 @@ export class GomokuRoom extends DurableObject<unknown> {
 
   async alarm() {
     const room = this.room()
-    if (!room) return
+    if (!room) {
+      if (!this.lookupInvite()) await this.ctx.storage.deleteAll()
+      return
+    }
     const now = Date.now()
     if (now >= room.expiresAt) {
       for (const socket of this.ctx.getWebSockets()) socket.close(4404, '房间已过期。')
@@ -240,7 +264,7 @@ export class GomokuRoom extends DurableObject<unknown> {
   private sendState(socket: WebSocket, seat: Seat, room: Room, requestId?: number) {
     this.send(socket, {
       type: 'state', side: seatSide(room.settings, room.match.round, seat), seat, ready: room.guest !== null,
-      match: room.match, settings: room.settings, serverTime: Date.now(), requestId,
+      match: room.match, settings: room.settings, serverTime: Date.now(), inviteCode: room.inviteCode, requestId,
     })
   }
 

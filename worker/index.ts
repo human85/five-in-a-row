@@ -1,5 +1,8 @@
 import app from '@tanstack/react-start/server-entry'
-import { defaultRoomSettings, roomIdPattern, roomTokenPattern, turnLimits, undoLimits } from '../src/game/online.ts'
+import {
+  defaultRoomSettings, inviteAlphabet, inviteCodeLength, normalizeInviteCode,
+  roomIdPattern, roomLifetime, roomTokenPattern, turnLimits, undoLimits, validInviteCode,
+} from '../src/game/online.ts'
 import type { RoomSettings } from '../src/game/online.ts'
 import type { GomokuRoom } from './room.ts'
 
@@ -11,8 +14,8 @@ function roomResponse(body: object, status = 200) {
   return Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
 }
 
-async function readSettings(request: Request): Promise<RoomSettings> {
-  if (!request.body) return defaultRoomSettings
+async function readBody(request: Request): Promise<unknown> {
+  if (!request.body) return undefined
   const reader = request.body.getReader()
   const bytes = new Uint8Array(512)
   let length = 0
@@ -21,13 +24,17 @@ async function readSettings(request: Request): Promise<RoomSettings> {
     if (done) break
     if (length + value.byteLength > bytes.length) {
       await reader.cancel()
-      throw new Error('房间设置过长。')
+      throw new Error('请求内容过长。')
     }
     bytes.set(value, length)
     length += value.byteLength
   }
-  if (!length) return defaultRoomSettings
-  const value: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(0, length)))
+  return length ? JSON.parse(new TextDecoder().decode(bytes.subarray(0, length))) : undefined
+}
+
+async function readSettings(request: Request): Promise<RoomSettings> {
+  const value = await readBody(request)
+  if (value === undefined) return defaultRoomSettings
   if (!value || typeof value !== 'object' || !('turnSeconds' in value) || !('undoLimit' in value) ||
       !('hostFirst' in value)) throw new Error('房间设置无效。')
   const turnSeconds = turnLimits.find((limit) => limit === value.turnSeconds)
@@ -37,6 +44,28 @@ async function readSettings(request: Request): Promise<RoomSettings> {
     throw new Error('房间设置无效。')
   }
   return { turnSeconds, undoLimit, hostFirst }
+}
+
+function inviteDirectory(env: Env, code: string) {
+  return env.ROOMS.getByName(`invite:${code}`)
+}
+
+async function createRoom(env: Env, settings: RoomSettings) {
+  const roomId = crypto.randomUUID().replaceAll('-', '')
+  const token = crypto.randomUUID()
+  const expiresAt = Date.now() + roomLifetime
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const bytes = crypto.getRandomValues(new Uint8Array(inviteCodeLength))
+    const code = Array.from(bytes, (byte) => inviteAlphabet[byte % inviteAlphabet.length]).join('')
+    const directory = inviteDirectory(env, code)
+    if (!await directory.reserveInvite({ roomId, expiresAt })) continue
+    if (await env.ROOMS.getByName(roomId).create(token, settings, code, expiresAt)) {
+      return roomResponse({ roomId, token }, 201)
+    }
+    await directory.releaseInvite(roomId)
+    return roomResponse({ error: '创建房间失败，请重试。' }, 409)
+  }
+  return roomResponse({ error: '邀请码暂时无法生成，请重试。' }, 503)
 }
 
 export default {
@@ -55,12 +84,16 @@ export default {
       } catch {
         return roomResponse({ error: '房间设置无效。' }, 400)
       }
-      const roomId = crypto.randomUUID().replaceAll('-', '')
-      const token = crypto.randomUUID()
-      if (!await env.ROOMS.getByName(roomId).create(token, settings)) {
-        return roomResponse({ error: '创建房间失败，请重试。' }, 409)
-      }
-      return roomResponse({ roomId, token }, 201)
+      return createRoom(env, settings)
+    }
+
+    if (path.length === 4 && path[3] === 'by-code' && request.method === 'POST') {
+      const body = await readBody(request).catch(() => null)
+      const code = body && typeof body === 'object' && 'code' in body && typeof body.code === 'string'
+        ? normalizeInviteCode(body.code) : ''
+      if (!validInviteCode(code)) return roomResponse({ error: '请输入 8 位邀请码。' }, 400)
+      const roomId = await inviteDirectory(env, code).lookupInvite()
+      return roomId ? roomResponse({ roomId }) : roomResponse({ error: '邀请码不存在或已过期。' }, 404)
     }
 
     const [, , , roomId, action] = path

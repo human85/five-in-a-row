@@ -422,24 +422,42 @@ dialog li + li { margin-top: 7px; }
 .preferences-fields, .room-settings { display: grid; gap: 10px; }
 .preferences-fields { grid-template-columns: 1fr 1fr; margin-top: 10px; }
 .preference-field, .room-settings label { display: grid; gap: 5px; color: #513820; }
-.preferences-fields select, .room-settings select {
+.preferences-fields select, .room-settings select, .computer-side select {
+  appearance: none;
+  width: 100%;
   min-width: 0;
   min-height: 42px;
-  padding: 6px 10px;
+  padding: 6px 34px 6px 12px;
   border: 1px solid var(--line-soft);
   border-radius: 7px;
-  background: #fff8f09c;
+  background-color: #fff8f09c;
+  background-image: linear-gradient(45deg, transparent 50%, #654936 50%),
+    linear-gradient(135deg, #654936 50%, transparent 50%);
+  background-position: calc(100% - 19px) center, calc(100% - 14px) center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
   color: var(--ink);
   font: inherit;
 }
-.preferences-fields .sound-setting {
-  grid-column: 1 / -1;
-  display: flex;
+.sound-setting { grid-column: 1 / -1; }
+.sound-controls, .computer-side {
+  display: grid;
   align-items: center;
-  gap: 8px;
-  padding-block: 4px;
+  gap: 10px;
 }
-.sound-setting input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+.sound-controls { grid-template-columns: minmax(0, 1fr) auto; }
+.computer-side { grid-template-columns: auto minmax(0, 1fr); margin-top: 10px; color: #513820; }
+.online-lobby + .online-lobby { margin-block-start: 18px; }
+.code-form { display: grid; gap: 5px; color: #513820; }
+.invite-code-row { margin-block-start: 8px; }
+.invite-code-row input, .code-form input { font: 650 0.95rem/1.2 ui-monospace, monospace; letter-spacing: 0.07em; }
+@media (forced-colors: active) {
+  .preferences-fields select, .room-settings select, .computer-side select {
+    appearance: auto;
+    background-image: none;
+    padding-inline-end: 12px;
+  }
+}
 .room-settings { gap: 17px; padding: 0; margin: 0; border: 0; min-width: 0; }
 .room-settings button { margin-top: 4px; }
 .turn-clock {

@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { defaultRoomSettings, expireTurn, initialMatch, playOnline, seatSide } from './online.ts'
+import {
+  defaultRoomSettings, expireTurn, formatInviteCode, initialMatch,
+  normalizeInviteCode, playOnline, seatSide, validInviteCode,
+} from './online.ts'
 import type { Match, RoomSettings } from './online.ts'
+
+test('invite codes accept the displayed format and reject ambiguous characters', () => {
+  const input = normalizeInviteCode('  abcd- 2345 ')
+  assert.equal(input, 'ABCD2345')
+  assert.equal(formatInviteCode(input), 'ABCD-2345')
+  assert.equal(validInviteCode(input), true)
+  assert.equal(validInviteCode('ABCD0123'), false)
+  assert.equal(validInviteCode('ABC2345'), false)
+})
 
 test('online moves require the correct seat, current round and turn, and a free point', () => {
   const first = { type: 'move', cell: { row: 7, col: 7 }, round: 1, turn: 0 } as const
