@@ -1,13 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Board } from './Board'
+import { GamePreferences } from './GamePreferences'
 import { Hint } from './Hint'
-import { coordinate, position, readMoves, turnAt } from '../game/position'
-import type { Cell, Stone } from '../game/position'
+import { Masthead } from './Masthead'
+import { MoveHistory, sides } from './MoveHistory'
+import { coordinate, position, readMoves } from '../game/position'
+import type { Cell } from '../game/position'
+import { enableSound, useGameFeedback, useGamePreferences } from '../game/presentation'
 
 const SAVE_KEY = 'luozi:game:v1'
 const MODES = { computer: '人机对弈', local: '双人对弈' } as const
-const sides: Record<Stone, string> = { black: '黑方', white: '白方' }
 
 type Mode = keyof typeof MODES
 type Session = { mode: Mode; moves: Cell[] }
@@ -32,8 +36,11 @@ async function fetchOpponent(moves: Cell[], signal: AbortSignal) {
     body: JSON.stringify({ moves }),
   })
   if (!response.ok) throw new Error('电脑落子失败')
-  const { cell } = await response.json()
-  const [move] = readMoves([cell])
+  const result = await response.json()
+  if (!result || typeof result !== 'object' || !('cell' in result)) {
+    throw new Error('电脑返回了无效落点')
+  }
+  const [move] = readMoves([result.cell])
   if (position(moves.concat(move)).board[move.row][move.col] !== 'white') {
     throw new Error('电脑返回了无效落点')
   }
@@ -46,8 +53,10 @@ export function Game() {
   const [confirmMode, setConfirmMode] = useState<Mode | null>(null)
   const rules = useRef<HTMLDialogElement>(null)
   const confirmation = useRef<HTMLDialogElement>(null)
+  const preferences = useGamePreferences()
   const { moves, mode } = session
   const { board, line, winner, draw, turn } = useMemo(() => position(moves), [moves])
+  const victory = useGameFeedback(moves, winner, loaded, preferences.value.sound, mode === 'local' || winner === 'black')
   const over = winner !== null || draw
   const computerTurn = loaded && !over && mode === 'computer' && turn === 'white'
 
@@ -87,6 +96,7 @@ export function Game() {
 
   function place(cell: Cell) {
     if (!loaded || over || computerTurn || board[cell.row][cell.col] !== null) return
+    if (preferences.value.sound) enableSound()
     setSession((current) => current.moves === moves
       ? { ...current, moves: [...moves, cell] }
       : current)
@@ -116,20 +126,18 @@ export function Game() {
 
   return (
     <>
-      <header className="masthead">
-        <a className="brand" href="/" aria-label="落子首页">
-          <span className="seal" aria-hidden="true"><span className="stone black" /><span className="stone white" /></span>
-          <span className="wordmark">落子<small>GOMOKU</small></span>
-        </a>
+      <Masthead>
+        <Link className="outline" to="/online">好友联机</Link>
         <button type="button" className="outline rules-button" onClick={() => rules.current?.showModal()}>规则</button>
-      </header>
+      </Masthead>
       <main>
         <div className="introduction">
           <h1>五子棋</h1>
           <p>五子连线，先成者胜。</p>
         </div>
-        <div className="game-layout">
-          <Board board={board} lastMove={moves.at(-1)} winningLine={line} locked={!loaded || over || computerTurn} onPlace={place} />
+        <div className="game-layout" data-stones={preferences.value.stones}>
+          <Board board={board} lastMove={moves.at(-1)} winningLine={line} locked={!loaded || over || computerTurn}
+            turn={turn} theme={preferences.value.board} victory={victory} onPlace={place} />
           <aside className="sidebar" aria-label="对弈设置与棋谱">
             <section className="mode-panel">
               <h2 className="section-title">对弈方式</h2>
@@ -155,19 +163,8 @@ export function Game() {
               <button type="button" disabled={!loaded || moves.length === 0} onClick={undo}>悔棋</button>
               <button type="button" disabled={!loaded} onClick={() => changeGame(mode)}>新棋局</button>
             </div>
-            <section className="history-panel">
-              <h2 className="section-title">落子记录</h2>
-              <div className="history-surface">
-                {moves.length > 0 ? (
-                  <ol className="move-list" reversed aria-label="落子记录，最新在前">
-                    {moves.map((cell, index) => {
-                      const stone = turnAt(index)
-                      return <li key={coordinate(cell)}><span className="move-index">{index + 1}.</span><span className={`stone ${stone}`} aria-label={sides[stone]} /><strong>{coordinate(cell)}</strong></li>
-                    }).reverse()}
-                  </ol>
-                ) : <p>暂无落子</p>}
-              </div>
-            </section>
+            <GamePreferences preferences={preferences} />
+            <MoveHistory moves={moves} />
             <Hint key={moves.map(coordinate).join(',')} moves={moves} disabled={!loaded || computerTurn || over} />
           </aside>
         </div>

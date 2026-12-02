@@ -1,0 +1,35 @@
+import { useId } from 'react'
+import { boards, enableSound, stones } from '../game/presentation'
+import type { useGamePreferences } from '../game/presentation'
+
+export function GamePreferences({ preferences }: { preferences: ReturnType<typeof useGamePreferences> }) {
+  const { value, change } = preferences
+  const boardId = useId()
+  const stonesId = useId()
+  return (
+    <details className="game-preferences">
+      <summary>外观与声音</summary>
+      <div className="preferences-fields">
+        <div className="preference-field">
+          <label htmlFor={boardId}>棋盘</label>
+          <select id={boardId} value={value.board} onChange={(event) => change({ board: event.target.value as keyof typeof boards })}>
+            {Object.entries(boards).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </div>
+        <div className="preference-field">
+          <label htmlFor={stonesId}>棋子</label>
+          <select id={stonesId} value={value.stones} onChange={(event) => change({ stones: event.target.value as keyof typeof stones })}>
+            {Object.entries(stones).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </div>
+        <label className="sound-setting">
+          <input type="checkbox" checked={value.sound} onChange={(event) => {
+            if (event.target.checked) enableSound()
+            change({ sound: event.target.checked })
+          }} />
+          落子音效
+        </label>
+      </div>
+    </details>
+  )
+}

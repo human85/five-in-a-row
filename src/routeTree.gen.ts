@@ -10,12 +10,19 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as OnlineRouteImport } from './routes/online'
 import { Route as ApiHintRouteImport } from './routes/api/hint'
 import { Route as ApiMoveRouteImport } from './routes/api/move'
+import { Route as OnlineRoomIdRouteImport } from './routes/online_.$roomId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OnlineRoute = OnlineRouteImport.update({
+  id: '/online',
+  path: '/online',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiHintRoute = ApiHintRouteImport.update({
@@ -28,35 +35,54 @@ const ApiMoveRoute = ApiMoveRouteImport.update({
   path: '/api/move',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OnlineRoomIdRoute = OnlineRoomIdRouteImport.update({
+  id: '/online_/$roomId',
+  path: '/online/$roomId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/online': typeof OnlineRoute
   '/api/hint': typeof ApiHintRoute
   '/api/move': typeof ApiMoveRoute
+  '/online/$roomId': typeof OnlineRoomIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/online': typeof OnlineRoute
   '/api/hint': typeof ApiHintRoute
   '/api/move': typeof ApiMoveRoute
+  '/online/$roomId': typeof OnlineRoomIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/online': typeof OnlineRoute
   '/api/hint': typeof ApiHintRoute
   '/api/move': typeof ApiMoveRoute
+  '/online_/$roomId': typeof OnlineRoomIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/api/hint' | '/api/move'
+  fullPaths: '/' | '/online' | '/api/hint' | '/api/move' | '/online/$roomId'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/api/hint' | '/api/move'
-  id: '__root__' | '/' | '/api/hint' | '/api/move'
+  to: '/' | '/online' | '/api/hint' | '/api/move' | '/online/$roomId'
+  id:
+    | '__root__'
+    | '/'
+    | '/online'
+    | '/api/hint'
+    | '/api/move'
+    | '/online_/$roomId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  OnlineRoute: typeof OnlineRoute
   ApiHintRoute: typeof ApiHintRoute
   ApiMoveRoute: typeof ApiMoveRoute
+  OnlineRoomIdRoute: typeof OnlineRoomIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -66,6 +92,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/online': {
+      id: '/online'
+      path: '/online'
+      fullPath: '/online'
+      preLoaderRoute: typeof OnlineRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/hint': {
@@ -82,13 +115,22 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMoveRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/online_/$roomId': {
+      id: '/online_/$roomId'
+      path: '/online/$roomId'
+      fullPath: '/online/$roomId'
+      preLoaderRoute: typeof OnlineRoomIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  OnlineRoute: OnlineRoute,
   ApiHintRoute: ApiHintRoute,
   ApiMoveRoute: ApiMoveRoute,
+  OnlineRoomIdRoute: OnlineRoomIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
