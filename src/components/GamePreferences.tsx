@@ -5,12 +5,12 @@ import { boards, stones } from '../game/presentation'
 import type { useGamePreferences } from '../game/presentation'
 
 export function GamePreferences({ preferences }: { preferences: ReturnType<typeof useGamePreferences> }) {
-  const { value, change } = preferences
+  const { value, change, ready } = preferences
   const boardId = useId()
   const stonesId = useId()
   const soundId = useId()
   return (
-    <details className="game-preferences">
+    <details className="game-preferences" inert={!ready}>
       <summary>外观与声音</summary>
       <div className="preferences-fields">
         <div className="preference-field">

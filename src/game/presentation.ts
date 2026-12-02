@@ -12,6 +12,7 @@ const preferencesKey = 'luozi:appearance:v1'
 
 export function useGamePreferences() {
   const [value, setValue] = useState(defaults)
+  const [ready, setReady] = useState(false)
   useEffect(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(preferencesKey) ?? 'null')
@@ -24,6 +25,8 @@ export function useGamePreferences() {
       })
     } catch {
       // The default appearance also works when browser storage is unavailable.
+    } finally {
+      setReady(true)
     }
   }, [])
   function change(next: Partial<Preferences>) {
@@ -35,7 +38,7 @@ export function useGamePreferences() {
       // Keep using the selected settings for this visit.
     }
   }
-  return { value, change }
+  return { value, change, ready }
 }
 
 export function useGameFeedback(moves: Cell[], winner: Stone | null, ready: boolean, sound: MoveSound, celebrate: boolean) {

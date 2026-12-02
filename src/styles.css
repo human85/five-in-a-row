@@ -19,6 +19,7 @@
 body { min-width: 280px; margin: 0; }
 button, a { -webkit-tap-highlight-color: transparent; }
 button { font: inherit; cursor: pointer; color: inherit; }
+button, select, dialog, .outline, .solid, .invite-row input { border-radius: 0; }
 button:disabled { cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 
@@ -47,7 +48,6 @@ button:disabled { cursor: default; }
   min-height: 44px;
   padding: 7px 18px;
   border: 1px solid var(--line);
-  border-radius: 7px;
   font-weight: 600;
   color: #513820;
   background: transparent;
@@ -93,7 +93,6 @@ button:disabled { cursor: default; }
   --dy: calc((100% - var(--top) - var(--bottom)) / 14);
   position: relative;
   aspect-ratio: 1;
-  border-radius: 8px;
   background: #e9c995 url('/maple.webp') center/cover;
   box-shadow: 0 6px 0 #b88750, 0 12px 18px #4e38283b, inset 0 0 0 1px #ddb37d;
   isolation: isolate;
@@ -146,7 +145,6 @@ button:disabled { cursor: default; }
   background: none;
   padding: 0;
   border: 0;
-  border-radius: 50%;
   touch-action: manipulation;
 }
 .intersection[aria-disabled='true'] { cursor: default; }
@@ -202,7 +200,6 @@ button:disabled { cursor: default; }
 .section-title::after { content: ''; flex: 1; height: 1px; background-color: var(--line); }
 .mode-switch, .turn-panel, .history-surface {
   border: 1px solid var(--line);
-  border-radius: 8px;
 }
 .mode-switch, .game-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .mode-switch { overflow: hidden; }
@@ -217,11 +214,11 @@ button:disabled { cursor: default; }
   background: transparent;
   color: #513820;
 }
+.mode-switch button + button { border-inline-start: 1px solid var(--line); }
 .mode-switch button:focus-visible { outline: 2px dashed currentColor; outline-offset: -5px; }
 .mode-switch button:not([aria-pressed='true']):hover { background-color: #eae0d4; }
 .mode-switch button[aria-pressed='true'], .game-actions button, .solid { color: #fff8f0; background: var(--accent); }
 .game-actions { gap: clamp(9px, 1.12vw, 17px); }
-.game-actions button { border-radius: 8px; }
 .game-actions button:disabled { opacity: 0.7; }
 .game-actions button:not(:disabled):hover, .solid:hover { background: var(--accent-hover); }
 .turn-panel {
@@ -261,7 +258,6 @@ button:disabled { cursor: default; }
   margin: 0 auto;
   padding: clamp(18px, 4vw, 32px);
   border: 1px solid var(--line);
-  border-radius: 8px;
 }
 .online-lobby p { margin: 0 0 18px; color: var(--muted); line-height: 1.65; }
 .online-error { margin: 0; color: var(--accent); line-height: 1.6; }
@@ -272,7 +268,6 @@ button:disabled { cursor: default; }
   min-width: 0;
   padding: 8px 12px;
   border: 1px solid var(--line-soft);
-  border-radius: 7px;
   color: var(--ink);
   background: transparent;
   font: 0.85rem/1.2 system-ui, sans-serif;
@@ -293,7 +288,6 @@ dialog {
   width: min(440px, calc(100% - 32px));
   padding: 24px;
   border: 1px solid var(--line);
-  border-radius: 10px;
   color: var(--ink);
   background: var(--paper);
 }
@@ -391,7 +385,6 @@ dialog li + li { margin-top: 7px; }
   pointer-events: none;
   margin: 0;
   padding: 3px 9px;
-  border-radius: 20px;
   background: #30241ce8;
   color: #fff9ed;
   font: 600 clamp(0.67rem, 2.6vw, 0.92rem)/1.1 system-ui, sans-serif;
@@ -429,7 +422,6 @@ dialog li + li { margin-top: 7px; }
   min-height: 42px;
   padding: 6px 34px 6px 12px;
   border: 1px solid var(--line-soft);
-  border-radius: 7px;
   background-color: #fff8f09c;
   background-image: linear-gradient(45deg, transparent 50%, #654936 50%),
     linear-gradient(135deg, #654936 50%, transparent 50%);
