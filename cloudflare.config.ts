@@ -10,6 +10,7 @@ export default defineConfig({
     compatibilityDate: '2026-12-02',
     compatibilityFlags: ['nodejs_compat'],
     workersDev: true,
+    previewUrls: false,
     observability: { enabled: true, traces: { enabled: true } },
     env: {
       ROOMS: bindings.durableObject({ worker: name, exportName: 'GomokuRoom' }),
