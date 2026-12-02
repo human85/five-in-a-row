@@ -4,20 +4,20 @@
 
 ## 开发
 
-使用 Node.js 24（具体版本见 `.node-version`）与 npm。项目无需 API 密钥或数据库。
+使用 Node.js 24（具体版本见 `.node-version`）与 pnpm 10.34.9。项目无需 API 密钥或数据库。
 
 ```sh
-npm ci
-npm run dev
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
 开发服务器监听端口 3000。规则为自由五子棋，横、竖、斜线连成五颗或更多同色棋子即可获胜。
 
 ```sh
-npm run typecheck
-npm test
-npm run build
-npm start
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm start
 ```
 
 生产服务器默认监听 3000，可用 `PORT` 指定其他端口。单元测试覆盖四方向胜负、长连、无效落子、平局和策略的取胜与防守优先级。
