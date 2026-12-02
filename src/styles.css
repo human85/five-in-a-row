@@ -93,8 +93,9 @@ button:disabled { cursor: default; }
   --dy: calc((100% - var(--top) - var(--bottom)) / 14);
   position: relative;
   aspect-ratio: 1;
+  border-radius: 8px;
   background: #e9c995 url('/maple.webp') center/cover;
-  box-shadow: 0 6px 0 #b88750, 0 12px 18px #4e38283b, inset 0 0 0 1px #ddb37d;
+  box-shadow: 0 12px 18px #4e38283b, inset 0 0 0 1px #ddb37d;
   isolation: isolate;
 }
 .board::before {
@@ -334,19 +335,19 @@ dialog li + li { margin-top: 7px; }
   --wood-ink: #4d6670;
   background: repeating-linear-gradient(166deg, #ffffff36 0 2px, #fff0 2px 36px),
     linear-gradient(120deg, #e4eeed, #adc8cb 58%, #d2e0dc);
-  box-shadow: 0 6px 0 #77969c, 0 12px 18px #253f4740, inset 0 0 0 1px #a1bbb9;
+  box-shadow: 0 12px 18px #253f4740, inset 0 0 0 1px #a1bbb9;
 }
 .board[data-board='garden'] {
   --wood-ink: #445641;
   background: radial-gradient(ellipse at 15% 18%, #e9ead3, #fff0 63%),
     repeating-linear-gradient(116deg, #fff3 0 1px, #fff0 1px 27px),
     linear-gradient(143deg, #becda5, #9fad7f);
-  box-shadow: 0 6px 0 #7d8d5e, 0 12px 18px #2c402d40, inset 0 0 0 1px #a2ae88;
+  box-shadow: 0 12px 18px #2c402d40, inset 0 0 0 1px #a2ae88;
 }
 .board[data-board='dusk'] {
   --wood-ink: #c8b5db;
   background: radial-gradient(ellipse at 14% 8%, #786782, #fff0 64%), linear-gradient(145deg, #66566f, #3a334a);
-  box-shadow: 0 6px 0 #322b3d, 0 12px 18px #2f263f55, inset 0 0 0 1px #9e87a9;
+  box-shadow: 0 12px 18px #2f263f55, inset 0 0 0 1px #9e87a9;
 }
 .board:not([data-board='maple'])::before { border-color: #ffffff6b; }
 .board:not([data-board='maple']) .star::before { background: var(--wood-ink); }
