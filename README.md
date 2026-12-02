@@ -37,7 +37,7 @@ pnpm dev:cloudflare
 pnpm build:cloudflare
 ```
 
-推送到 `main` 会触发 Cloudflare Workers Builds。构建会按锁文件安装依赖，运行类型检查和单元测试，成功后部署 `luozi-gomoku`。
+Cloudflare Workers Builds 的生产分支设为 `main`。收到 GitHub 推送事件后，构建会按锁文件安装依赖，运行类型检查和单元测试，成功后部署 `luozi-gomoku`。
 
 手动发布需要 Cloudflare Workers 账号。
 
