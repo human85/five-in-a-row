@@ -17,6 +17,7 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
   const [seat, setSeat] = useState<{ token: string } | null>(null)
   const [inviteUrl, setInviteUrl] = useState('')
   const [copyStatus, setCopyStatus] = useState<{ item: 'link' | 'code'; copied: boolean } | null>(null)
+  const [pointing, setPointing] = useState(false)
   const leaveDialog = useRef<HTMLDialogElement>(null)
   const navigate = useNavigate()
   const preferences = useGamePreferences()
@@ -35,8 +36,13 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
   const victory = useGameFeedback(moves, winner, room.connection === 'ready', preferences.value.sound, winner === side)
   const connected = room.connection === 'ready'
   const canPlay = connected && ready && !over && turn === side && !room.pending
+  const canPoint = connected && ready
   const voted = side ? match.rematch.includes(side) : false
   const rule = snapshot?.settings
+  const hintLimit = rule?.hintLimit ?? 0
+  const hintsLeft = side ? hintLimit - (match.hintsUsed?.[side] ?? 0) : 0
+  const hint = snapshot?.hint
+  const remotePoint = room.point?.round === match.round ? room.point.cell : undefined
   const undoLeft = side && rule && rule.undoLimit >= 0 ? rule.undoLimit - match.undoUsed[side] : null
   const canUndo = side && undoFrom(match, side) >= 0 && (undoLeft === null || undoLeft > 0)
   const outgoingUndo = match.undo?.side === side
@@ -74,6 +80,11 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
     room.send({ type: 'move', ...revision, turn: match.moves.length, cell })
   }
 
+  function sendPoint(cell: Cell) {
+    room.sendPoint(cell, match.round)
+    setPointing(false)
+  }
+
   const heading = !seat ? '加入房间'
     : room.connection === 'closed' ? '连接已关闭'
     : room.connection === 'retrying' ? '正在重新连接'
@@ -91,8 +102,31 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
       <main>
         <div className="introduction"><h1>好友联机</h1></div>
         <div className="game-layout" data-stones={preferences.value.stones}>
-          <Board board={board} lastMove={moves.at(-1)} winningLine={line} locked={!canPlay}
-            turn={turn} theme={preferences.value.board} optimistic={room.optimistic} victory={victory} onPlace={place} />
+          <div className="room-board">
+            {match.deadline !== null && snapshot ? (
+              <div className="board-clock">
+                <span>{turn === side ? '你的思考时间' : '对方思考时间'}</span>
+                <TurnTimer deadline={match.deadline} serverTime={snapshot.serverTime} receivedAt={snapshot.receivedAt} />
+              </div>
+            ) : null}
+            {ready ? (
+              <div className="board-tools">
+                {hintLimit ? (
+                  <button className="outline" type="button" disabled={!canPlay || hintsLeft <= 0 || !!hint}
+                    onClick={() => room.send({ type: 'hint', ...revision })}>电脑提示 · 剩 {hintsLeft} 次</button>
+                ) : null}
+                <button className="outline" type="button" disabled={!canPoint} aria-pressed={pointing && canPoint}
+                  onClick={() => setPointing(!pointing)}>{pointing && canPoint ? '取消指点' : '指给好友看'}</button>
+              </div>
+            ) : null}
+            {pointing && canPoint ? <p className="board-action-note" role="status">选一格给好友看</p> : null}
+            <Board board={board} lastMove={moves.at(-1)} winningLine={line} locked={!canPlay}
+              turn={turn} theme={preferences.value.board} optimistic={room.optimistic} victory={victory}
+              hint={hint?.cell} remotePoint={remotePoint} onPoint={pointing && canPoint ? sendPoint : undefined}
+              onCancelPoint={pointing ? () => setPointing(false) : undefined} onPlace={place} />
+            {hint ? <p className="quiet-note" role="status">建议落在 {hint.label}。{hint.reason}</p> : null}
+            <span className="visually-hidden" aria-live="polite">{remotePoint ? `好友指向 ${coordinate(remotePoint)}` : ''}</span>
+          </div>
           <aside className="sidebar" aria-label="房间与棋谱">
             <div className="turn-panel">
               <span className="turn-icon" aria-hidden="true"><span className={`stone ${indicator}`} /></span>
@@ -102,9 +136,6 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
                 {match.timedOut ? <p>{sides[match.timedOut]}超时</p> : null}
                 {room.optimistic ? <span className="visually-hidden">正在同步落子</span> : null}
               </div>
-              {match.deadline !== null && snapshot ? (
-                <TurnTimer deadline={match.deadline} serverTime={snapshot.serverTime} receivedAt={snapshot.receivedAt} />
-              ) : null}
             </div>
 
             {(!seat || room.connection === 'closed') && inviteUrl ? (
@@ -117,7 +148,7 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
             ) : null}
             {error ? <p className="online-error" role="alert">{error}</p> : null}
 
-            {ready && !over && (rule?.undoLimit !== 0 || match.undo) ? (
+            {ready && !match.timedOut && (rule?.undoLimit !== 0 || match.undo) ? (
               <section className="undo-panel" aria-label="悔棋">
                 {match.undo ? (
                   <>
@@ -167,11 +198,12 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
                   </div>
                 ) : null}
                 {rule ? <p className="quiet-note">{rule.turnSeconds ? `每步 ${rule.turnSeconds} 秒` : '不限时'}
-                  {' · '}{rule.undoLimit < 0 ? '悔棋不限次' : rule.undoLimit === 0 ? '禁止悔棋' : `每方每局 ${rule.undoLimit} 次悔棋`}</p> : null}
+                  {' · '}{rule.undoLimit < 0 ? '悔棋不限次' : rule.undoLimit === 0 ? '禁止悔棋' : `每方每局 ${rule.undoLimit} 次悔棋`}
+                  {' · '}{hintLimit ? `每方 ${hintLimit} 次提示` : '电脑提示关闭'}</p> : null}
               </section>
             ) : null}
 
-            {over && ready ? (
+            {over && ready && !match.undo ? (
               <button className="solid" type="button" disabled={voted || !connected || !!room.pending}
                 onClick={() => room.send({ type: 'rematch', ...revision })}>
                 {voted ? '等待好友同意' : match.rematch.length ? '同意再来一局' : '再来一局'}

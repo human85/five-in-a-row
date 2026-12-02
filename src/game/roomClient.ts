@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { roomProtocol } from './online'
+import { roomPointCapability, roomProtocol } from './online'
 import type { RoomCommand, RoomMessage } from './online'
+import type { Cell } from './position'
 
 const volatileTokens = new Map<string, string>()
 
@@ -63,6 +64,7 @@ export function useRoomSocket(roomId: string, seat: Seat | null) {
   const [connection, setConnection] = useState<Connection>('connecting')
   const [error, setError] = useState('')
   const [pending, setPending] = useState<RoomCommand | null>(null)
+  const [point, setPoint] = useState<Extract<RoomMessage, { type: 'point' }> | null>(null)
 
   function clearPending() {
     window.clearTimeout(waiting.current?.timer)
@@ -78,15 +80,22 @@ export function useRoomSocket(roomId: string, seat: Seat | null) {
     let active = true
     let retries = 0
     let reconnect: number | undefined
+    let pointTimer: number | undefined
     const url = new URL(`/api/rooms/${roomId}/socket`, window.location.origin)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
 
     function connect() {
-      const current = new WebSocket(url, [roomProtocol, token])
+      const current = new WebSocket(url, [roomProtocol, token, roomPointCapability])
       socket.current = current
       current.onmessage = (event) => {
         if (!active) return
         const message = JSON.parse(event.data) as RoomMessage
+        if (message.type === 'point') {
+          window.clearTimeout(pointTimer)
+          setPoint(message)
+          pointTimer = window.setTimeout(() => setPoint(null), 2400)
+          return
+        }
         if (waiting.current && (message.requestId === waiting.current.id ||
             (message.type === 'error' && message.requestId === undefined))) clearPending()
         if (message.type === 'error') {
@@ -103,6 +112,8 @@ export function useRoomSocket(roomId: string, seat: Seat | null) {
       current.onclose = ({ code, reason }) => {
         if (!active) return
         clearPending()
+        window.clearTimeout(pointTimer)
+        setPoint(null)
         if (code === 4403 || code === 4404 || code === 4405) {
           if (code === 4405) clearRoomToken(roomId)
           setSnapshot(null)
@@ -119,6 +130,7 @@ export function useRoomSocket(roomId: string, seat: Seat | null) {
     return () => {
       active = false
       window.clearTimeout(reconnect)
+      window.clearTimeout(pointTimer)
       window.clearTimeout(waiting.current?.timer)
       waiting.current = null
       socket.current?.close()
@@ -138,8 +150,13 @@ export function useRoomSocket(roomId: string, seat: Seat | null) {
     return true
   }
 
+  function sendPoint(cell: Cell, round: number) {
+    const current = socket.current
+    if (current?.readyState === WebSocket.OPEN) current.send(JSON.stringify({ type: 'point', cell, round }))
+  }
+
   const optimistic = pending?.type === 'move' && pending.round === snapshot?.match.round &&
     pending.revision === snapshot.match.revision ? pending.cell : null
 
-  return { snapshot, connection, error, pending, optimistic, send }
+  return { snapshot, connection, error, pending, optimistic, send, sendPoint, point }
 }

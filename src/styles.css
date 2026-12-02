@@ -461,6 +461,44 @@ dialog li + li { margin-top: 7px; }
   font-variant-numeric: tabular-nums;
 }
 .turn-clock[data-urgent='true'] { color: #aa281e; }
+.room-board { display: grid; gap: 9px; min-width: 0; }
+.board-clock {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-inline-start: 3px solid var(--accent);
+  background: #fff8f09c;
+  color: #513820;
+  font-weight: 650;
+}
+.board-clock .turn-clock { color: var(--ink); font-size: clamp(1.5rem, 3.3vw, 2rem); }
+.board-clock .turn-clock[data-urgent='true'] { color: #aa281e; }
+.board-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.board-tools .outline[aria-pressed='true'] { border-color: var(--accent); background: #f0e2d4; }
+.board-action-note { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.board[data-pointing='true'] .intersection { cursor: crosshair; }
+.board-marker {
+  grid-area: 1 / 1;
+  width: 73%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 1;
+}
+.hint-marker { border: 2px solid #5d7947; box-shadow: 0 0 0 1px #fff6dfd9; }
+.remote-marker {
+  border: 2px dashed #528093;
+  box-shadow: 0 0 0 1px #eefaffb3;
+  animation: remote-marker 2.4s ease-out both;
+}
+@keyframes remote-marker {
+  from { opacity: 0.9; }
+  75% { opacity: 0.75; }
+  to { opacity: 0; }
+}
 .undo-panel {
   display: grid;
   gap: 8px;
@@ -474,4 +512,5 @@ dialog li + li { margin-top: 7px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .victory-burst i { animation: none; }
+  .remote-marker { animation: none; }
 }

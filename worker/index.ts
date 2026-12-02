@@ -1,6 +1,6 @@
 import app from '@tanstack/react-start/server-entry'
 import {
-  defaultRoomSettings, inviteAlphabet, inviteCodeLength, normalizeInviteCode,
+  defaultRoomSettings, hintLimits, inviteAlphabet, inviteCodeLength, normalizeInviteCode,
   roomIdPattern, roomLifetime, roomTokenPattern, turnLimits, undoLimits, validInviteCode,
 } from '../src/game/online.ts'
 import type { RoomSettings } from '../src/game/online.ts'
@@ -39,11 +39,13 @@ async function readSettings(request: Request): Promise<RoomSettings> {
       !('hostFirst' in value)) throw new Error('房间设置无效。')
   const turnSeconds = turnLimits.find((limit) => limit === value.turnSeconds)
   const undoLimit = undoLimits.find((limit) => limit === value.undoLimit)
+  const hintLimit = 'hintLimit' in value ? hintLimits.find((limit) => limit === value.hintLimit) : 0
   const { hostFirst } = value
-  if (turnSeconds === undefined || undoLimit === undefined || (hostFirst !== 'black' && hostFirst !== 'white')) {
+  if (turnSeconds === undefined || undoLimit === undefined || hintLimit === undefined ||
+      (hostFirst !== 'black' && hostFirst !== 'white')) {
     throw new Error('房间设置无效。')
   }
-  return { turnSeconds, undoLimit, hostFirst }
+  return { turnSeconds, undoLimit, hostFirst, hintLimit }
 }
 
 function inviteDirectory(env: Env, code: string) {

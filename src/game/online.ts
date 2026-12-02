@@ -4,6 +4,7 @@ import type { Cell, Stone } from './position.ts'
 export const roomIdPattern = /^[0-9a-f]{32}$/
 export const roomTokenPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 export const roomProtocol = 'luozi-room-v1'
+export const roomPointCapability = 'point-v1'
 export const roomLifetime = 7 * 24 * 60 * 60 * 1000
 export const inviteAlphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
 export const inviteCodeLength = 8
@@ -22,13 +23,16 @@ export function formatInviteCode(code: string) {
 
 export const turnLimits = [0, 15, 30, 60, 120] as const
 export const undoLimits = [0, 1, 3, 5, -1] as const
+export const hintLimits = [0, 2, 3, 5] as const
 export type RoomSettings = {
   turnSeconds: typeof turnLimits[number]
   undoLimit: typeof undoLimits[number]
   hostFirst: Stone
+  hintLimit: typeof hintLimits[number]
 }
 
-export const defaultRoomSettings: RoomSettings = { turnSeconds: 0, undoLimit: 3, hostFirst: 'black' }
+export const defaultRoomSettings: RoomSettings = { turnSeconds: 0, undoLimit: 3, hostFirst: 'black', hintLimit: 0 }
+export type RoomHint = { cell: Cell; label: string; reason: string }
 
 export type Match = {
   moves: Cell[]
@@ -40,20 +44,23 @@ export type Match = {
   undo: { side: Stone; from: number } | null
   undoUsed: Record<Stone, number>
   undoReply: { side: Stone; accepted: boolean } | null
+  hintsUsed?: Record<Stone, number>
 }
 
 type CommandBase = { round: number; revision?: number; requestId?: number }
-export type RoomCommand = CommandBase & (
+type MatchCommand = CommandBase & (
   | { type: 'move'; turn: number; cell: Cell }
   | { type: 'rematch' }
   | { type: 'undo-request' }
   | { type: 'undo-cancel' }
   | { type: 'undo-reply'; accept: boolean }
 )
+export type RoomCommand = MatchCommand | (CommandBase & ({ type: 'hint' } | { type: 'point'; cell: Cell }))
 
 export type RoomMessage =
-  | { type: 'state'; side: Stone; seat: 'host' | 'guest'; ready: boolean; match: Match; settings: RoomSettings; serverTime: number; inviteCode?: string; requestId?: number }
+  | { type: 'state'; side: Stone; seat: 'host' | 'guest'; ready: boolean; match: Match; settings: RoomSettings; serverTime: number; inviteCode?: string; hint?: RoomHint; requestId?: number }
   | { type: 'error'; message: string; requestId?: number }
+  | { type: 'point'; cell: Cell; round: number }
 
 export const initialMatch: Match = {
   moves: [], round: 1, rematch: [], revision: 0, deadline: null, timedOut: null,
@@ -90,23 +97,40 @@ export function undoFrom(match: Match, side: Stone) {
   return (last % 2 === 0 ? 'black' : 'white') === side ? last : last - 1
 }
 
-export function playOnline(
-  match: Match,
-  side: Stone,
-  command: RoomCommand,
-  settings = defaultRoomSettings,
-  now = Date.now(),
-): Match {
+export function checkRoomRevision(match: Match, command: CommandBase) {
   if (command.round !== match.round ||
       (command.revision !== undefined && command.revision !== match.revision)) {
     throw new Error('棋局已更新，请重试。')
   }
+}
+
+export function consumeHint(match: Match, side: Stone, settings: RoomSettings, now: number): Match {
+  const current = position(match.moves)
+  if (!settings.hintLimit) throw new Error('本房间未开启电脑提示。')
+  if (current.winner || current.draw || match.timedOut || (match.deadline !== null && now >= match.deadline)) {
+    throw new Error('本局已结束。')
+  }
+  if (current.turn !== side) throw new Error('轮到你落子时才能请求提示。')
+  const used = match.hintsUsed ?? { black: 0, white: 0 }
+  if (used[side] >= settings.hintLimit) throw new Error('本局提示次数已用完。')
+  return { ...match, hintsUsed: { ...used, [side]: used[side] + 1 } }
+}
+
+export function playOnline(
+  match: Match,
+  side: Stone,
+  command: MatchCommand,
+  settings = defaultRoomSettings,
+  now = Date.now(),
+): Match {
+  checkRoomRevision(match, command)
   const current = position(match.moves)
   const over = current.winner || current.draw || match.timedOut
   const revision = match.revision + 1
 
   if (command.type === 'rematch') {
     if (!over) throw new Error('本局结束后可以再来一局。')
+    if (match.undo) throw new Error('请先处理悔棋申请。')
     if (match.rematch.includes(side)) return match
     if (match.rematch.length) {
       return { ...initialMatch, revision, round: match.round + 1, deadline: turnDeadline(settings, now) }
@@ -114,7 +138,7 @@ export function playOnline(
     return { ...match, revision, rematch: [side] }
   }
 
-  if (over || (match.deadline !== null && now >= match.deadline)) throw new Error('本局已结束。')
+  if (match.timedOut || (match.deadline !== null && now >= match.deadline)) throw new Error('本局已结束。')
 
   if (command.type === 'undo-request') {
     if (match.undo) throw new Error('已有悔棋申请等待处理。')
@@ -123,7 +147,7 @@ export function playOnline(
     }
     const from = undoFrom(match, side)
     if (from < 0) throw new Error('你还没有可以撤回的落子。')
-    return { ...match, revision, undo: { side, from }, undoReply: null }
+    return { ...match, revision, undo: { side, from }, undoReply: null, rematch: [] }
   }
 
   if (command.type === 'undo-cancel') {
@@ -147,6 +171,7 @@ export function playOnline(
     }
   }
 
+  if (over) throw new Error('本局已结束。')
   if (command.revision === undefined && (match.undoUsed.black || match.undoUsed.white)) {
     throw new Error('请刷新页面，再继续这局对弈。')
   }

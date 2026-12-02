@@ -1,14 +1,16 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { enableSound, moveSounds, playMoveSound } from '../game/moveSound'
 import type { MoveSound } from '../game/moveSound'
 import { boards, stones } from '../game/presentation'
 import type { useGamePreferences } from '../game/presentation'
+import { MusicSettings } from './MusicSettings'
 
 export function GamePreferences({ preferences }: { preferences: ReturnType<typeof useGamePreferences> }) {
   const { value, change, ready } = preferences
   const boardId = useId()
   const stonesId = useId()
   const soundId = useId()
+  const [soundError, setSoundError] = useState(false)
   return (
     <details className="game-preferences" inert={!ready}>
       <summary>外观与声音</summary>
@@ -32,15 +34,17 @@ export function GamePreferences({ preferences }: { preferences: ReturnType<typeo
               const sound = event.target.value as MoveSound
               if (sound !== 'off') enableSound()
               change({ sound })
+              setSoundError(false)
             }}>
               {Object.entries(moveSounds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
-            <button className="outline" type="button" disabled={value.sound === 'off'} onClick={() => {
-              enableSound()
-              playMoveSound(value.sound)
+            <button className="outline" type="button" disabled={value.sound === 'off'} onClick={async () => {
+              setSoundError(!await playMoveSound(value.sound, true))
             }}>试听</button>
           </div>
+          {soundError ? <p className="quiet-note" role="status">浏览器暂时无法播放音效，请再点一次「试听」。</p> : null}
         </div>
+        <MusicSettings track={value.music} onChange={(music) => change({ music })} />
       </div>
     </details>
   )

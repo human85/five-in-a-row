@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  defaultRoomSettings, expireTurn, formatInviteCode, initialMatch,
+  consumeHint, defaultRoomSettings, expireTurn, formatInviteCode, initialMatch,
   normalizeInviteCode, playOnline, seatSide, validInviteCode,
 } from './online.ts'
 import type { Match, RoomSettings } from './online.ts'
@@ -32,7 +32,7 @@ test('both seats must approve a rematch, then they switch colors and reset the r
     ...initialMatch,
     moves: Array.from({ length: 9 }, (_, index) => ({ row: index % 2, col: Math.floor(index / 2) })),
   }
-  const settings: RoomSettings = { turnSeconds: 30, undoLimit: 3, hostFirst: 'white' }
+  const settings: RoomSettings = { ...defaultRoomSettings, turnSeconds: 30, hostFirst: 'white' }
   assert.throws(() => playOnline(initialMatch, 'black', rematch), /本局结束后/)
   const offered = playOnline(match, 'black', rematch)
   assert.deepEqual(offered.rematch, ['black'])
@@ -77,4 +77,32 @@ test('a timed turn expires at its deadline and cannot be reset by an undo reques
   assert.equal(finished.deadline, null)
   assert.equal(finished.undo, null)
   assert.throws(() => playOnline(finished, 'black', { ...request, revision: finished.revision }), /本局已结束/)
+})
+
+test('the losing side can request undo after five in a row and continue after approval', () => {
+  const moves = Array.from({ length: 9 }, (_, index) => ({ row: index % 2, col: Math.floor(index / 2) }))
+  const match: Match = { ...initialMatch, moves, rematch: ['black'] }
+  const settings: RoomSettings = { ...defaultRoomSettings, turnSeconds: 30 }
+  const offer = playOnline(match, 'white', { type: 'undo-request', round: 1 }, settings, 2_000)
+  assert.deepEqual(offer.undo, { side: 'white', from: 7 })
+  assert.deepEqual(offer.rematch, [])
+  assert.throws(() => playOnline(offer, 'black', { type: 'rematch', round: 1 }), /请先处理/)
+  assert.throws(() => playOnline(offer, 'white', { type: 'undo-reply', round: 1, accept: true }), /没有需要你确认/)
+  const resumed = playOnline(offer, 'black', { type: 'undo-reply', round: 1, accept: true }, settings, 3_000)
+  assert.deepEqual(resumed.moves, moves.slice(0, 7))
+  assert.equal(resumed.undoUsed.white, 1)
+  assert.equal(resumed.deadline, 33_000)
+  const continued = playOnline(resumed, 'white', { type: 'move', round: 1, revision: 2, turn: 7, cell: { row: 0, col: 4 } }, settings, 4_000)
+  assert.equal(continued.moves.length, 8)
+})
+
+test('hints are limited per side and usable only on a live own turn', () => {
+  const settings: RoomSettings = { ...defaultRoomSettings, hintLimit: 2 }
+  assert.throws(() => consumeHint(initialMatch, 'black', defaultRoomSettings, 0), /未开启/)
+  assert.throws(() => consumeHint(initialMatch, 'white', settings, 0), /轮到你/)
+  assert.throws(() => consumeHint({ ...initialMatch, deadline: 5 }, 'black', settings, 5), /已结束/)
+  const used = consumeHint(consumeHint(initialMatch, 'black', settings, 0), 'black', settings, 0)
+  assert.deepEqual(used.hintsUsed, { black: 2, white: 0 })
+  assert.throws(() => consumeHint(used, 'black', settings, 0), /次数已用完/)
+  assert.deepEqual(consumeHint({ ...used, moves: [{ row: 7, col: 7 }] }, 'white', settings, 0).hintsUsed, { black: 2, white: 1 })
 })

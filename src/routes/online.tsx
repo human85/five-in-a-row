@@ -2,7 +2,7 @@ import { useMutation } from '@tanstack/react-query'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { Masthead } from '../components/Masthead'
-import { defaultRoomSettings, normalizeInviteCode, turnLimits, undoLimits } from '../game/online'
+import { defaultRoomSettings, hintLimits, normalizeInviteCode, turnLimits, undoLimits } from '../game/online'
 import type { RoomSettings } from '../game/online'
 import { enableSound } from '../game/moveSound'
 import { claimRoomSeat, requestRoom, saveRoomToken } from '../game/roomClient'
@@ -61,6 +61,14 @@ function Lobby() {
                     if (undoLimit !== undefined) setSettings({ ...settings, undoLimit })
                   }}>
                     {undoLimits.map((limit) => <option key={limit} value={limit}>{limit < 0 ? '不限次' : limit === 0 ? '禁止悔棋' : `${limit} 次`}</option>)}
+                  </select>
+                </label>
+                <label>每方每局电脑提示
+                  <select value={settings.hintLimit} onChange={(event) => {
+                    const hintLimit = hintLimits.find((value) => String(value) === event.target.value)
+                    if (hintLimit !== undefined) setSettings({ ...settings, hintLimit })
+                  }}>
+                    {hintLimits.map((limit) => <option key={limit} value={limit}>{limit ? `${limit} 次` : '关闭'}</option>)}
                   </select>
                 </label>
                 <label>房主首局执棋

@@ -22,19 +22,28 @@ type Props = {
   theme: string
   optimistic?: Cell | null
   victory: boolean
+  hint?: Cell
+  remotePoint?: Cell
+  onPoint?: (cell: Cell) => void
+  onCancelPoint?: () => void
   onPlace: (cell: Cell) => void
 }
 
-export function Board({ board, lastMove, winningLine, locked, turn, theme, optimistic, victory, onPlace }: Props) {
+export function Board({
+  board, lastMove, winningLine, locked, turn, theme, optimistic, victory, hint, remotePoint, onPoint, onCancelPoint, onPlace,
+}: Props) {
   const [focus, setFocus] = useState({ row: CENTER, col: CENTER })
   const [marked, setMarked] = useState<{ cell: Cell; board: BoardState } | null>(null)
   const touch = useRef(false)
-  const preview = !locked && marked?.board === board ? marked.cell : null
+  const preview = !locked && !onPoint && marked?.board === board ? marked.cell : null
   const nodes = useRef<(HTMLButtonElement | null)[]>([])
   const winners = new Set(winningLine.map(coordinate))
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>, row: number, col: number) {
-    if (event.key === 'Escape') setMarked(null)
+    if (event.key === 'Escape') {
+      setMarked(null)
+      onCancelPoint?.()
+    }
     const direction = axes[event.key]
     if (!direction) return
     event.preventDefault()
@@ -45,7 +54,7 @@ export function Board({ board, lastMove, winningLine, locked, turn, theme, optim
 
   return (
     <div className="board-area">
-      <section className="board" data-board={theme} role="group" aria-label="十五路棋盘，可用方向键移动，回车落子">
+      <section className="board" data-board={theme} data-pointing={!!onPoint} role="group" aria-label="十五路棋盘，可用方向键移动，回车落子">
         <div className="column-labels" aria-hidden="true">
           {[...COLUMNS].map((letter) => <span key={letter}>{letter}</span>)}
         </div>
@@ -60,7 +69,9 @@ export function Board({ board, lastMove, winningLine, locked, turn, theme, optim
             const last = lastMove?.row === rowIndex && lastMove.col === colIndex
             const ghost = preview?.row === rowIndex && preview.col === colIndex
             const syncing = optimistic?.row === rowIndex && optimistic.col === colIndex
-            const blocked = locked || stone !== null
+            const blocked = !onPoint && (locked || stone !== null)
+            const suggested = hint?.row === rowIndex && hint.col === colIndex
+            const pointed = remotePoint?.row === rowIndex && remotePoint.col === colIndex
             const star = starAxes.includes(rowIndex) && starAxes.includes(colIndex)
             const title = stone === 'black' ? '黑子' : stone === 'white' ? '白子' : '空位'
             return (
@@ -78,6 +89,11 @@ export function Board({ board, lastMove, winningLine, locked, turn, theme, optim
                 onClick={(event) => {
                   const needsConfirmation = event.detail > 0 && touch.current
                   touch.current = false
+                  if (onPoint) {
+                    setMarked(null)
+                    onPoint(cell)
+                    return
+                  }
                   if (blocked) {
                     setMarked(null)
                     return
@@ -93,6 +109,8 @@ export function Board({ board, lastMove, winningLine, locked, turn, theme, optim
                 {stone ? (
                   <span className={`stone ${stone}${winners.has(label) ? ' winning' : ''}${last ? ' last' : ''}${syncing ? ' syncing' : ''}`} />
                 ) : ghost ? <span className={`stone ${turn} stone-preview`} aria-hidden="true" /> : null}
+                {suggested ? <span className="board-marker hint-marker" aria-hidden="true" /> : null}
+                {pointed ? <span className="board-marker remote-marker" aria-hidden="true" /> : null}
               </button>
             )
           }))}

@@ -23,15 +23,28 @@ const profiles: Record<AudibleSound, Profile> = {
 }
 
 let audio: AudioContext | undefined
-let audioStarting: Promise<void> | undefined
 const buffers = new Map<AudibleSound, AudioBuffer>()
 
-export function enableSound() {
+export async function enableSound() {
   try {
-    const context = audio ??= new AudioContext()
-    if (context.state === 'suspended') audioStarting = context.resume().catch(() => {})
+    if (!audio || audio.state === 'closed') {
+      const Audio = window.AudioContext ??
+        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      if (!Audio) return null
+      audio = new Audio()
+      buffers.clear()
+    }
+    const context = audio
+    if (context.state === 'running') return context
+    const resumed = context.resume()
+    const running = await new Promise<boolean>((resolve) => {
+      const timer = window.setTimeout(() => resolve(false), 900)
+      void resumed.then(() => resolve(context.state === 'running'), () => resolve(false))
+        .finally(() => window.clearTimeout(timer))
+    })
+    return running ? context : null
   } catch {
-    // Browser audio support and autoplay policy vary.
+    return null
   }
 }
 
@@ -60,18 +73,17 @@ function soundBuffer(context: AudioContext, sound: AudibleSound) {
   return buffer
 }
 
-export function playMoveSound(sound: MoveSound) {
-  const context = audio
-  if (!context || sound === 'off') return
-
-  const play = () => {
-    if (context.state !== 'running') return
+export async function playMoveSound(sound: MoveSound, gesture = false) {
+  if (sound === 'off' || (!audio && !gesture)) return false
+  const context = audio?.state === 'running' ? audio : await enableSound()
+  if (!context || context.state !== 'running') return false
+  try {
     const source = context.createBufferSource()
     source.buffer = soundBuffer(context, sound)
     source.connect(context.destination)
     source.start()
+    return true
+  } catch {
+    return false
   }
-
-  if (context.state === 'running') play()
-  else if (audioStarting) void audioStarting.then(play)
 }

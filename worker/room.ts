@@ -1,18 +1,20 @@
 import { DurableObject } from 'cloudflare:workers'
 import { timingSafeEqual } from 'node:crypto'
 import {
-  defaultRoomSettings, expireTurn, initialMatch, playOnline, roomLifetime, roomProtocol,
+  checkRoomRevision, consumeHint, defaultRoomSettings, expireTurn, initialMatch, playOnline, roomLifetime, roomPointCapability, roomProtocol,
   roomTokenPattern, seatSide, turnDeadline,
 } from '../src/game/online.ts'
-import type { Match, RoomCommand, RoomMessage, RoomSettings } from '../src/game/online.ts'
+import type { Match, RoomCommand, RoomHint, RoomMessage, RoomSettings } from '../src/game/online.ts'
 import { position, readMoves } from '../src/game/position.ts'
-import type { Stone } from '../src/game/position.ts'
+import type { Cell, Stone } from '../src/game/position.ts'
+import { suggestMove } from '../src/game/strategy.ts'
 
 type Seat = 'host' | 'guest'
 type Room = {
   host: string; guest: string | null; match: Match; settings: RoomSettings; expiresAt: number
   pausedRemaining?: number | null
   inviteCode?: string
+  hint?: { seat: Seat; suggestion: RoomHint }
 }
 type Invite = { roomId: string; expiresAt: number }
 type LegacyRoom = { black: string; white: string | null; match: Pick<Match, 'moves' | 'round' | 'rematch'> }
@@ -43,11 +45,15 @@ function readCommand(message: string | ArrayBuffer): RoomCommand {
   if (typeof data.type === 'string' && data.type.startsWith('undo-') && revision === undefined) {
     throw new Error('棋局已更新，请重试。')
   }
-  if (data.type === 'rematch' || data.type === 'undo-request' || data.type === 'undo-cancel') {
+  if (data.type === 'rematch' || data.type === 'undo-request' || data.type === 'undo-cancel' || data.type === 'hint') {
     return { ...base, type: data.type }
   }
   if (data.type === 'undo-reply' && 'accept' in data && typeof data.accept === 'boolean') {
     return { ...base, type: data.type, accept: data.accept }
+  }
+  if (data.type === 'point' && 'cell' in data) {
+    const [cell] = readMoves([data.cell])
+    return { ...base, type: 'point', cell }
   }
   if (data.type !== 'move' || !('cell' in data) || !('turn' in data) ||
       typeof data.turn !== 'number' || !Number.isSafeInteger(data.turn)) {
@@ -58,6 +64,7 @@ function readCommand(message: string | ArrayBuffer): RoomCommand {
 }
 
 export class GomokuRoom extends DurableObject<unknown> {
+  private lastPoint: Record<Seat, number> = { host: -Infinity, guest: -Infinity }
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env)
     const stored = ctx.storage.kv.get<Room | LegacyRoom>('room')
@@ -142,7 +149,7 @@ export class GomokuRoom extends DurableObject<unknown> {
       ...settled, revision: settled.revision + 1, deadline: null,
       undo: null, undoReply: null, rematch: [],
     }
-    const updated = { ...room, guest: null, match, pausedRemaining }
+    const updated = { ...room, guest: null, match, pausedRemaining, hint: undefined }
     const persisted = this.save(updated)
     for (const socket of this.ctx.getWebSockets()) {
       if (this.socketSeat(socket) !== 'guest') continue
@@ -155,7 +162,7 @@ export class GomokuRoom extends DurableObject<unknown> {
   }
 
   async fetch(request: Request) {
-    const [protocol, token] = request.headers.get('Sec-WebSocket-Protocol')?.split(',').map((value) => value.trim()) ?? []
+    const [protocol, token, capability] = request.headers.get('Sec-WebSocket-Protocol')?.split(',').map((value) => value.trim()) ?? []
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' ||
         protocol !== roomProtocol || !token || !roomTokenPattern.test(token)) {
       return new Response(null, { status: 400 })
@@ -166,11 +173,11 @@ export class GomokuRoom extends DurableObject<unknown> {
     const validRoom = room && now < room.expiresAt ? room : undefined
     const seat = validRoom ? seatFor(validRoom, token) : null
     const { 0: client, 1: server } = new WebSocketPair()
-    this.ctx.acceptWebSocket(server)
+    this.ctx.acceptWebSocket(server, capability === roomPointCapability ? [roomPointCapability] : [])
     if (room && seat) {
       const settled = expireTurn(room.match, now)
       if (settled !== room.match) {
-        room = { ...room, match: settled }
+        room = { ...room, match: settled, hint: undefined }
         const persisted = this.save(room)
         this.broadcast(room)
         server.serializeAttachment(seat)
@@ -203,13 +210,38 @@ export class GomokuRoom extends DurableObject<unknown> {
 
     let command: RoomCommand | undefined
     const expired = expireTurn(room.match, now)
-    const current = expired === room.match ? room : { ...room, match: expired }
+    const current = expired === room.match ? room : { ...room, match: expired, hint: undefined }
     let updated = current
     try {
       command = readCommand(message)
+      if (command.type === 'point') {
+        if (current !== room) {
+          const persisted = this.save(current)
+          this.broadcast(current)
+          await persisted
+        }
+        if (room.guest && command.round === current.match.round) {
+          this.point(seat, command.cell, command.round, now)
+        }
+        return
+      }
       if (!room.guest) throw new Error('等好友加入后就能落子。')
       const side = seatSide(room.settings, current.match.round, seat)
-      updated = { ...current, match: playOnline(current.match, side, command, room.settings, now) }
+      if (command.type === 'hint') {
+        checkRoomRevision(current.match, command)
+        if (current.hint?.seat === seat) {
+          this.sendState(socket, seat, current, command.requestId)
+          return
+        }
+        const match = consumeHint(current.match, side, room.settings, now)
+        const suggestion = suggestMove(match.moves)
+        if (!suggestion) throw new Error('当前没有可以提示的落点。')
+        updated = { ...current, match, hint: { seat, suggestion } }
+      } else {
+        const match = playOnline(current.match, side, command, room.settings, now)
+        const hint = match.moves === current.match.moves && match.round === current.match.round ? current.hint : undefined
+        updated = { ...current, match, hint }
+      }
     } catch (error) {
       if (current !== room) {
         const persisted = this.save(current)
@@ -240,7 +272,7 @@ export class GomokuRoom extends DurableObject<unknown> {
     }
 
     const match = expireTurn(room.match, now)
-    const updated = { ...room, match }
+    const updated = { ...room, match, hint: match === room.match ? room.hint : undefined }
     const persisted = this.save(updated)
     if (match !== room.match) this.broadcast(updated)
     await persisted
@@ -261,10 +293,20 @@ export class GomokuRoom extends DurableObject<unknown> {
     }
   }
 
+  private point(sender: Seat, cell: Cell, round: number, now: number) {
+    if (now - this.lastPoint[sender] < 450) return
+    this.lastPoint[sender] = now
+    for (const socket of this.ctx.getWebSockets(roomPointCapability)) {
+      const seat = this.socketSeat(socket)
+      if (seat && seat !== sender) this.send(socket, { type: 'point', cell, round })
+    }
+  }
+
   private sendState(socket: WebSocket, seat: Seat, room: Room, requestId?: number) {
     this.send(socket, {
       type: 'state', side: seatSide(room.settings, room.match.round, seat), seat, ready: room.guest !== null,
       match: room.match, settings: room.settings, serverTime: Date.now(), inviteCode: room.inviteCode, requestId,
+      hint: room.hint?.seat === seat && !room.match.timedOut ? room.hint.suggestion : undefined,
     })
   }
 
