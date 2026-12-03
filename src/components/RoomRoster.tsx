@@ -1,12 +1,8 @@
-import type { CSSProperties } from 'react'
 import { roomCapacity } from '../game/online'
 import type { RoomMember, RoomSnapshot } from '../game/online'
 
 export function RoomAvatar({ avatar }: { avatar: number }) {
-  return <span className="room-avatar" aria-hidden="true" style={{
-    '--avatar-x': `${(avatar % 4) * 100 / 3}%`,
-    '--avatar-y': `${Math.floor(avatar / 4) * 100 / 3}%`,
-  } as CSSProperties} />
+  return <img className="room-avatar" src={`/avatars/${avatar}.webp`} width={40} height={40} alt="" />
 }
 
 type Props = {
