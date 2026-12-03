@@ -146,9 +146,12 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
     <>
       <Masthead><Link className="outline" to="/online">联机大厅</Link></Masthead>
       <main>
-        <div className="introduction"><h1>好友联机</h1></div>
+        <div className="introduction room-introduction">
+          <h1>好友联机</h1>
+          {snapshot ? <a className="room-members-link room-members-mobile" href="#room-roster">房间成员 · {onlineCount} 在线</a> : null}
+        </div>
         <div className="game-layout" data-stones={preferences.value.stones}>
-          <div className="room-board">
+          <div className="room-board" data-in-match={ready}>
             {canJoin && inviteUrl ? (
               <div className="room-entry">
                 <p>加入后可以观战，也可以和房间成员约一局。</p>
@@ -166,12 +169,12 @@ export function OnlineRoom({ roomId }: { roomId: string }) {
                     {tablePlayers.map(({ color, member }) => member ? (
                       <li key={color}>
                         <RoomAvatar avatar={member.avatar} />
-                        <span><small>{sides[color]}</small> <strong>{member.name}</strong></span>
+                        <span className="table-player-name"><small>{sides[color]}</small> <strong>{member.name}</strong></span>
                       </li>
                     ) : null)}
                   </ul>
                 ) : <span>棋桌空闲</span>}
-                <a href="#room-roster">房间成员 · {onlineCount} 在线</a>
+                <a className="room-members-link" href="#room-roster">房间成员 · {onlineCount} 在线</a>
               </div>
             ) : null}
             {match.deadline !== null && snapshot ? (
